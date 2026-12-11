@@ -9,11 +9,10 @@
       automerge: false,
     },
     {
-      description: "Automerge stable workflow action minors and patches after CI",
-      matchManagers: ["github-actions"],
-      matchUpdateTypes: ["minor", "patch"],
-      matchCurrentVersion: "!/^0\\./",
-      automerge: true,
+      description: "Keep SDK updates on .NET 10 until the project changes its target framework",
+      matchDatasources: ["dotnet-version"],
+      matchPackageNames: ["dotnet-sdk"],
+      allowedVersions: "<11",
     },
   ],
 }

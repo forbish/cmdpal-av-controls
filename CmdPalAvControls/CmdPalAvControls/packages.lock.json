@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0-windows10.0.26100": {
+      "Microsoft.CommandPalette.Extensions": {
+        "type": "Direct",
+        "requested": "[0.12.260812002, )",
+        "resolved": "0.12.260812002",
+        "contentHash": "XqzE3P0X9KI7GBT6491k3OD7BzNuFdYek8TiCzweq8O81pYlE0AdZH2SB8gEFpCKhwRciOcHMu0agsW+h0yJww==",
+        "dependencies": {
+          "Microsoft.Windows.CsWinRT": "2.2.0"
+        }
+      },
+      "Microsoft.Windows.CsWinRT": {
+        "type": "Direct",
+        "requested": "[2.3.1, )",
+        "resolved": "2.3.1",
+        "contentHash": "ojoYrj8m8mAx6LVxofQXgfvsReDTv2LQFeDgXt5Lw99r5fv7dCR19ybd1JN0OueaWvL+BNqv0E7zZCgqptP9zA=="
+      },
+      "Microsoft.Windows.SDK.BuildTools.MSIX": {
+        "type": "Direct",
+        "requested": "[1.7.261119100, )",
+        "resolved": "1.7.261119100",
+        "contentHash": "WC41+SQVDLfSh7BrMm5bxkHDp7CYAoD+S/Cp8z91/LcHfxnbNCyiUn0lnNAy4I1TnE3n0d09O2mtBmU9Nq9SNg=="
+      },
+      "Shmuelie.WinRTServer": {
+        "type": "Direct",
+        "requested": "[2.2.1, )",
+        "resolved": "2.2.1",
+        "contentHash": "Nt+t3cMga8YWXToaTw//CGjO9mTQORc+qSKyrVXZAhnyUWiZ7flhFBTWI1igp+2o2PYl5CCNHYfz9JI4F25GPA=="
+      }
+    },
+    "net10.0-windows10.0.26100/win-arm64": {
+      "Microsoft.CommandPalette.Extensions": {
+        "type": "Direct",
+        "requested": "[0.12.260812002, )",
+        "resolved": "0.12.260812002",
+        "contentHash": "XqzE3P0X9KI7GBT6491k3OD7BzNuFdYek8TiCzweq8O81pYlE0AdZH2SB8gEFpCKhwRciOcHMu0agsW+h0yJww==",
+        "dependencies": {
+          "Microsoft.Windows.CsWinRT": "2.2.0"
+        }
+      }
+    },
+    "net10.0-windows10.0.26100/win-x64": {
+      "Microsoft.CommandPalette.Extensions": {
+        "type": "Direct",
+        "requested": "[0.12.260812002, )",
+        "resolved": "0.12.260812002",
+        "contentHash": "XqzE3P0X9KI7GBT6491k3OD7BzNuFdYek8TiCzweq8O81pYlE0AdZH2SB8gEFpCKhwRciOcHMu0agsW+h0yJww==",
+        "dependencies": {
+          "Microsoft.Windows.CsWinRT": "2.2.0"
+        }
+      }
+    }
+  }
+}

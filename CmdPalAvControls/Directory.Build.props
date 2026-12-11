@@ -3,7 +3,7 @@
     <Platforms>x64;ARM64</Platforms>
     <AnalysisMode>Recommended</AnalysisMode>
     <_SkipUpgradeNetAnalyzersNuGetWarning>true</_SkipUpgradeNetAnalyzersNuGetWarning>
-    <NuGetAuditMode>direct</NuGetAuditMode>
+    <WarningsAsErrors Condition="'$(StoreAppxManifest)' != ''">$(WarningsAsErrors);NU1900;NU1903;NU1904</WarningsAsErrors>
     <PlatformTarget>$(Platform)</PlatformTarget>
   </PropertyGroup>
 </Project>
