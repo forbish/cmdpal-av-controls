@@ -1,0 +1,83 @@
+# Developer guide
+
+## Prerequisites
+
+Use Windows 11, PowerShell 7, the .NET 10 SDK, and a PowerToys Command Palette version with Dock support. `global.json` selects the latest installed stable .NET 10 SDK. The x64 build has been hardware-tested. The ARM64 publish profile has yet to be validated.
+
+## Build and register locally
+
+From the repository root in PowerShell, build and verify the unsigned Debug MSIX.
+
+```powershell
+Set-Location CmdPalAvControls
+dotnet run --project AvControlsChecks
+dotnet build CmdPalAvControls.sln -p:Platform=x64 -p:AppxPackageSigningEnabled=false -p:GenerateAppxPackageOnBuild=true
+./Check-Package.ps1 -Configuration Debug
+```
+
+The package and its SHA-256 checksum are written under `CmdPalAvControls/AppPackages` relative to the solution directory. The verification script compares the packaged binaries and artwork with the build outputs and source assets, checks the manifest and required files, and writes the checksum.
+
+The extension uses the 100 px `Assets/StoreLogo.scale-200.png` for its Command Palette icon. Run `./assets/Export-Artwork.ps1` from the repository root with ImageMagick and its librsvg renderer to export the package logos, [256 px Gallery PNG](assets/ExtensionIcon.png), and [GitHub social preview](assets/social-preview.png) from the [SVG master](assets/ExtensionIcon.svg). Repository artwork stays outside the MSIX.
+
+With Windows Developer Mode enabled, register the loose build from the same directory.
+
+```powershell
+$manifest = Resolve-Path 'CmdPalAvControls/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/AppxManifest.xml'
+Add-AppxPackage -Register $manifest.Path
+```
+
+For a code-only rebuild of the same loose registration, close Command Palette and the extension before building, then reopen Command Palette. Reuse the registered build directory. Register again when the package manifest or identity changes.
+
+Reload Command Palette extensions, then pin **Speaker**, **Microphone**, or **Camera** in Dock edit mode. If Windows rejects re-registration after a manifest change, raise the four-part package version and rebuild. Keep the development publisher and Dock IDs stable to preserve existing pins.
+
+## Diagnose devices
+
+Run these commands from the same `CmdPalAvControls` solution directory.
+
+| Command                                                      | What it checks                                                                            |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `dotnet run --project AvControlsChecks`                      | State mapping and Dock behaviour with fixtures.                                           |
+| `dotnet run --project AvControlsChecks -- --once`            | One live reading of the monitored devices.                                                |
+| `dotnet run --project AvControlsChecks -- --probe`           | Live updates when the monitored readings change.                                          |
+| `dotnet run --project AvControlsChecks -- --devices`         | Individual input readings and per-camera driver errors.                                   |
+| `dotnet run --project AvControlsChecks -- --devices --probe` | Changes to those detailed readings.                                                       |
+| `dotnet run --project AvControlsChecks -- --watch-dock`      | Published Dock icon and label changes through the production event loop over two minutes. |
+
+To test live input switching, run `dotnet run --project AvControlsChecks -- --verify-mic-switch "alternate device name"`. Start with both input roles on the same device. Supply a name fragment that matches one other enabled input. The check changes both input defaults and restores them in its cleanup.
+
+Windows device notifications refresh inventories and defaults. Core Audio callbacks update volume and mute, with fresh reads when a flyout opens or an action completes and a ten-second check for missed notifications. The extension refreshes inventories and rebinds callbacks after resume.
+
+Camera status comes from passive Media Foundation activity reports and read-only driver queries. The activity monitor restarts after resume and retries failed starts. If Windows re-enables a camera before its capture interface appears, the extension keeps checking for the interface while the device is present.
+
+For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subscribes on the colour interface and pairs it with IR only when both interfaces share a USB parent. A two-second health check covers missed events. The extension also checks the colour interface every 500 ms while the shutter state is settling or the subscription is unavailable. With no matching colour interface, the health check runs every second. The extension queries status without opening a capture stream.
+
+- **Camera.** The flyout shows each webcam's state. The supported colour/IR module combines both privacy flags in its colour camera row. The Dock chooses the highest state across the rows in this order.
+  - **Active** means Windows reports a stream and the camera has no known hardware block.
+  - **Inactive** means there is no reported stream or known block, and either the shutter reports clear or Windows reports the camera is idle.
+  - **Unknown** means available readings cannot establish a state.
+  - **Off** means the hardware privacy control is blocking video.
+  - **Disabled** means Windows has disabled the device. **Manage cameras in Windows** opens the page where it can be re-enabled.
+
+  The Settings cog opens the device's Windows settings, which may show a preview. Keep in mind that a second camera can take priority in the Dock while the flyout still shows the first camera's individual state.
+
+- **Microphone.** The Dock shows the selected input's volume percentage and mute state. The diagnostic probe reports the communications input when it differs.
+- **Speaker.** The icon preserves the volume's wave count when muted. It shows zero waves at 0%, one wave at 1–49%, and two waves at 50–100%.
+- **Audio controls.** Selecting an input or an output sets both the multimedia and communications defaults for that direction. Each row's **Settings** cog opens that device's properties. **Open Sound Settings** opens the main Sound page. The + and − buttons adjust the selected endpoint in two-percentage-point steps. The mute button keeps its volume-appropriate slashed icon and stays highlighted while muted. The monochrome flyout icons follow the Dock’s light or dark override, with the Windows theme as the fallback. Windows media keys still send ordinary system volume commands.
+
+## CI and releases
+
+GitHub Actions runs checks and builds an unsigned x64 MSIX on pull requests, pushes to `main`, and manual dispatch. It verifies Command Palette's packaged COM registration, then uploads the MSIX and SHA-256 checksum, downloads them from the same run, and verifies the checksum again. Pull-request artifacts are retained for one day. Main and manual runs retain them for 14 days. The manifest displays **Forbish** as the publisher and uses the scaffold's development identity for local registration. Set the distribution identity once the signing or Store path is chosen.
+
+Renovate proposes NuGet and GitHub Actions updates. Stable minor and patch workflow-action updates are configured for automerge, subject to passing CI and repository rules. NuGet updates and major action updates require review.
+
+On Windows, run the pull-request job locally with [act in host runner mode](https://nektosact.com/usage/runners.html). Run this from the repository root. For the SDK setup step, set `DOTNET_INSTALL_DIR` to a writable location you intend to use.
+
+```powershell
+act pull_request -W .github/workflows/build.yml -j build -P windows-2025=-self-hosted
+```
+
+Host mode uses the local Windows environment and checks out the project into a temporary workspace. Local `act` runs skip the artifact transfer steps. Use a GitHub-hosted run to verify the upload and download.
+
+Require **Test and package (x64)** in the GitHub rules for `main` so every merge has to pass the Windows build.
+
+See [Contributing](CONTRIBUTING.md) for the hardware smoke test.

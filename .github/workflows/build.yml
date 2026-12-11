@@ -1,0 +1,56 @@
+name: Windows MSIX build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Test and package (x64)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: CmdPalAvControls
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Run AV controls checks
+        run: dotnet run --project AvControlsChecks -c Release -p:Platform=x64
+      - name: Build unsigned MSIX
+        run: dotnet build CmdPalAvControls.sln -c Release -p:Platform=x64 -p:AppxPackageSigningEnabled=false -p:GenerateAppxPackageOnBuild=true
+      - name: Verify package contents and write checksum
+        run: ./Check-Package.ps1 -Configuration Release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: ${{ !env.ACT }}
+        with:
+          name: cmdpal-av-controls-x64-unsigned
+          path: |
+            CmdPalAvControls/CmdPalAvControls/AppPackages/**/*_x64.msix
+            CmdPalAvControls/CmdPalAvControls/AppPackages/**/*_x64.msix.sha256
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+          overwrite: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !env.ACT }}
+        with:
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          path: ${{ runner.temp }}/cmdpal-av-controls-download
+      - name: Verify downloaded package checksum
+        if: ${{ !env.ACT }}
+        run: ./Check-Artifact.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'cmdpal-av-controls-download')

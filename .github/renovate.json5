@@ -1,0 +1,19 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  enabledManagers: ["nuget", "github-actions"],
+  platformAutomerge: false,
+  packageRules: [
+    {
+      matchManagers: ["nuget", "github-actions"],
+      automerge: false,
+    },
+    {
+      description: "Automerge stable workflow action minors and patches after CI",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch"],
+      matchCurrentVersion: "!/^0\\./",
+      automerge: true,
+    },
+  ],
+}

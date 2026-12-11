@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "CmdPalAvControls (Package)": {
+      "commandName": "MsixPackage",
+      "doNotLaunchApp": true
+    },
+    "CmdPalAvControls (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
