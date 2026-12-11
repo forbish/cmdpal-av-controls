@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Use Windows 11, PowerShell 7, the .NET 10 SDK, and a PowerToys Command Palette version with Dock support. `global.json` selects the latest installed stable .NET 10 SDK. The x64 build has been hardware-tested. The ARM64 publish profile has yet to be validated.
+Use Windows 11, PowerShell 7, the SDK version pinned in `global.json`, and a PowerToys Command Palette version with Dock support. The x64 build has been hardware-tested. ARM64 packaging has been verified through a cross-build.
 
 ## Build and register locally
 
@@ -29,6 +29,12 @@ Add-AppxPackage -Register $manifest.Path
 For a code-only rebuild of the same loose registration, close Command Palette and the extension before building, then reopen Command Palette. Reuse the registered build directory. Register again when the package manifest or identity changes.
 
 Reload Command Palette extensions, then pin **Speaker**, **Microphone**, or **Camera** in Dock edit mode. If Windows rejects re-registration after a manifest change, raise the four-part package version and rebuild. Keep the development publisher and Dock IDs stable to preserve existing pins.
+
+## Build a Store candidate
+
+After Partner Center assigns the product identity, set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` under the repository's Actions variables. Dispatch **Store candidate build** from `main` to build and verify an unsigned x64 and ARM64 bundle. The workflow uses the version in `Package.appxmanifest` and uploads the bundle and SHA-256 checksum for manual review in Partner Center. The development manifest stays reusable for local registration.
+
+Both build workflows restore from the checked-in NuGet lockfiles using nuget.org. Restore audits direct and transitive dependencies. Store builds fail on high or critical findings, or if NuGet cannot fetch advisory data. For dependency or SDK changes, regenerate the affected lockfiles with `dotnet restore --force-evaluate` from the solution directory before committing.
 
 ## Diagnose devices
 
@@ -66,9 +72,9 @@ For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subs
 
 ## CI and releases
 
-GitHub Actions runs checks and builds an unsigned x64 MSIX on pull requests, pushes to `main`, and manual dispatch. It verifies Command Palette's packaged COM registration, then uploads the MSIX and SHA-256 checksum, downloads them from the same run, and verifies the checksum again. Pull-request artifacts are retained for one day. Main and manual runs retain them for 14 days. The manifest displays **Forbish** as the publisher and uses the scaffold's development identity for local registration. Set the distribution identity once the signing or Store path is chosen.
+GitHub Actions runs checks and builds and verifies an unsigned x64 MSIX on pull requests, pushes to `main`, and manual dispatch. Runs on `main` also upload the MSIX and SHA-256 checksum for 14 days, download them from the same run, and verify the checksum again. The development manifest uses the scaffold identity for local registration. Store candidates use the Partner Center identity.
 
-Renovate proposes NuGet and GitHub Actions updates. Stable minor and patch workflow-action updates are configured for automerge, subject to passing CI and repository rules. NuGet updates and major action updates require review.
+Renovate proposes NuGet, .NET 10 SDK, and GitHub Actions updates for review. The required PR build skips artifact transfer and cannot exercise the manually dispatched Store workflow.
 
 On Windows, run the pull-request job locally with [act in host runner mode](https://nektosact.com/usage/runners.html). Run this from the repository root. For the SDK setup step, set `DOTNET_INSTALL_DIR` to a writable location you intend to use.
 

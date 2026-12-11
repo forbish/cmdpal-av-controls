@@ -1,7 +1,12 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [ValidateSet('x64', 'ARM64')]
+    [string]$Platform = 'x64',
+    [string]$PackageDirectory = (Join-Path $PSScriptRoot 'CmdPalAvControls/AppPackages'),
+    [string]$ManifestPath = (Join-Path $PSScriptRoot 'CmdPalAvControls/Package.appxmanifest'),
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,7 +34,7 @@ function Assert-PackageFile($archive, $entryName, $referencePath) {
 }
 
 $project = Join-Path $PSScriptRoot 'CmdPalAvControls'
-[xml]$source = Get-Content -LiteralPath (Join-Path $project 'Package.appxmanifest') -Raw
+[xml]$source = Get-Content -LiteralPath $ManifestPath -Raw
 $extensionSource = Get-Content -LiteralPath (Join-Path $project 'CmdPalAvControls.cs') -Raw
 $managedClass = [regex]::Match($extensionSource, '(?m)^\s*\[Guid\("(?<id>[0-9a-fA-F-]{36})"\)\]\s+public sealed partial class CmdPalAvControls\b')
 if (!$managedClass.Success) {
@@ -37,19 +42,20 @@ if (!$managedClass.Success) {
 }
 $expectedClassId = [guid]$managedClass.Groups['id'].Value
 $identity = $source.Package.Identity
-$suffix = if ($Configuration -eq 'Debug') { '_x64_Debug.msix' } else { '_x64.msix' }
-$name = "$($identity.Name)_$($identity.Version)$suffix"
-$packages = @(Get-ChildItem -LiteralPath (Join-Path $project 'AppPackages') -Recurse -File -Filter $name)
+$architecture = $Platform.ToLowerInvariant()
+$suffix = if ($Configuration -eq 'Debug') { "_${architecture}_Debug.msix" } else { "_${architecture}.msix" }
+$name = "CmdPalAvControls_$($identity.Version)$suffix"
+$packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Recurse -File -Filter $name)
 if ($packages.Count -ne 1) {
-    throw "Expected one $Configuration x64 MSIX, found $($packages.Count)."
+    throw "Expected one $Configuration $Platform MSIX, found $($packages.Count)."
 }
 
 $package = $packages[0]
 [xml]$projectFile = Get-Content -Raw -LiteralPath (Join-Path $project 'CmdPalAvControls.csproj')
 $framework = $projectFile.Project.PropertyGroup.TargetFramework | Where-Object { $_ }
-$buildPath = "x64/$Configuration/$framework/win-x64"
+$buildPath = "$Platform/$Configuration/$framework/win-$architecture"
 $layout = Join-Path $project "bin/$buildPath"
-[xml]$profile = Get-Content -Raw -LiteralPath (Join-Path $project 'Properties/PublishProfiles/win-x64.pubxml')
+[xml]$profile = Get-Content -Raw -LiteralPath (Join-Path $project "Properties/PublishProfiles/win-$architecture.pubxml")
 $assembly = if ($profile.Project.PropertyGroup.PublishReadyToRun -eq 'True') {
     Join-Path $project "obj/$buildPath/R2R/CmdPalAvControls.dll"
 } else {
@@ -65,7 +71,9 @@ try {
         throw "Unexpected repository artwork in the MSIX: $($extraArtwork.FullName -join ', ')"
     }
 
-    $required = @('AppxManifest.xml', 'CmdPalAvControls.exe', 'CmdPalAvControls.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'Assets/Controls/FluentIcons-LICENSE.txt',
+    $required = @('AppxManifest.xml', 'CmdPalAvControls.exe', 'CmdPalAvControls.dll',
+        'Microsoft.CommandPalette.Extensions.winmd', 'Microsoft.CommandPalette.Extensions.dll', 'Microsoft.CommandPalette.Extensions.Toolkit.dll',
+        'LICENSE', 'THIRD-PARTY-NOTICES.md', 'Assets/Controls/FluentIcons-LICENSE.txt',
         $source.Package.Properties.Logo.Replace('\', '/'))
     $dockIcons = @(
         foreach ($device in 'Mic', 'Camera', 'Speaker') {
@@ -106,7 +114,7 @@ try {
     if ($manifest.Package.Identity.Name -ne $identity.Name -or
         $manifest.Package.Identity.Publisher -ne $identity.Publisher -or
         $manifest.Package.Identity.Version -ne $identity.Version -or
-        $manifest.Package.Identity.ProcessorArchitecture -ne 'x64') {
+        $manifest.Package.Identity.ProcessorArchitecture -ne $architecture) {
         throw 'The package identity or architecture differs from the expected build.'
     }
     if ($manifest.Package.Properties.DisplayName -cne $source.Package.Properties.DisplayName -or
@@ -145,4 +153,8 @@ try {
 
 $hash = (Get-FileHash -LiteralPath $package.FullName).Hash.ToLowerInvariant()
 "$hash *$($package.Name)" | Set-Content -LiteralPath "$($package.FullName).sha256" -Encoding ascii
-Write-Output "Verified $($package.Name) and wrote its SHA-256 checksum."
+if ($PassThru) {
+    $package
+} else {
+    Write-Output "Verified $($package.Name) and wrote its SHA-256 checksum."
+}
