@@ -36,6 +36,8 @@ After Partner Center assigns the product identity, set `STORE_PACKAGE_NAME`, `ST
 
 Both build workflows restore from the checked-in NuGet lockfiles using nuget.org. Restore audits direct and transitive dependencies. Store builds fail on high or critical findings, or if NuGet cannot fetch advisory data. For dependency or SDK changes, regenerate the affected lockfiles with `dotnet restore --force-evaluate` from the solution directory before committing.
 
+In Partner Center, offer the bundle to **Windows 10/11 Desktop**. Include the [privacy policy](PRIVACY.md) and list PowerToys with Command Palette and its Dock enabled as a prerequisite. If publication should wait for a separate release decision, verify that the submission overview shows a manual publishing hold. After publication, smoke-test the Store install before adding its Store product ID to the Command Palette Gallery.
+
 ## Diagnose devices
 
 Run these commands from the same `CmdPalAvControls` solution directory.
