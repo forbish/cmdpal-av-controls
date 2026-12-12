@@ -113,6 +113,13 @@ internal static partial class Checks
             Check(Card(camera).Contains("No monitored camera") && audioRebuilds == 0 && cameraRebuilds == 0 && cameraIconChanges == 2,
                 "An empty camera list falls back to the current monitor status without replacing the Dock icon");
 
+            provider.Apply(sample with { Cameras = [], CameraInventoryIncomplete = true });
+            Check(Card(camera).Contains("Camera availability unknown") && CurrentItems()[2].Title == "Unknown",
+                "An empty inventory during camera recovery shows unknown availability");
+            provider.Apply(sample with { Cameras = [] });
+            Check(Card(camera).Contains("No monitored camera"),
+                "Completing inventory refreshes the flyout even when the camera list is still empty");
+
             provider.Apply(sample with
             {
                 Cameras = [],

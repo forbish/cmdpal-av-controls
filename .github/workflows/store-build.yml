@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -22,6 +22,13 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - name: Verify the selected release version
+        run: |
+          $manifest = [xml](Get-Content CmdPalAvControls/Package.appxmanifest -Raw)
+          $version = $manifest.Package.Identity.Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Release tag must match the MSIX package version (v$version)."
+          }
       - name: Run AV controls checks
         run: |
           dotnet restore AvControlsChecks -p:Platform=x64 --locked-mode
@@ -35,9 +42,21 @@ jobs:
         run: |
           ./Build-StorePackage.ps1 -PackageName $env:STORE_PACKAGE_NAME `
             -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME
+      - name: Record candidate provenance
+        run: |
+          $bundle = 'CmdPalAvControls/AppPackages/Store/Candidate/CmdPalAvControls-store.msixbundle'
+          $manifest = [xml](Get-Content CmdPalAvControls/Package.appxmanifest -Raw)
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the checked-out commit.' }
+          [ordered]@{
+            commit = $commit
+            version = $manifest.Package.Identity.Version
+            file = Split-Path -Leaf $bundle
+            sha256 = ((Get-Content -LiteralPath "$bundle.sha256" -Raw) -split '\s+')[0]
+          } | ConvertTo-Json | Set-Content -LiteralPath "$bundle.json" -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cmdpal-av-controls-store-candidate
-          path: CmdPalAvControls/CmdPalAvControls/AppPackages/Store/CmdPalAvControls-store.msixbundle*
+          path: CmdPalAvControls/CmdPalAvControls/AppPackages/Store/Candidate/CmdPalAvControls-store.msixbundle*
           if-no-files-found: error
           retention-days: 14

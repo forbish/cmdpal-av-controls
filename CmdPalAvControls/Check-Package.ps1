@@ -122,6 +122,15 @@ try {
         throw 'The packaged display name or publisher differs from the source manifest.'
     }
 
+    $expectedTarget = $source.Package.Dependencies.TargetDeviceFamily
+    $actualTarget = $manifest.Package.Dependencies.TargetDeviceFamily
+    if ($expectedTarget -isnot [Xml.XmlElement] -or $actualTarget -isnot [Xml.XmlElement] -or
+        $actualTarget.GetAttribute('Name') -cne $expectedTarget.GetAttribute('Name') -or
+        $actualTarget.GetAttribute('MinVersion') -cne $expectedTarget.GetAttribute('MinVersion') -or
+        $actualTarget.GetAttribute('MaxVersionTested') -cne $expectedTarget.GetAttribute('MaxVersionTested')) {
+        throw 'The packaged Windows device family or version range differs from the source manifest.'
+    }
+
     $namespaces = [Xml.XmlNamespaceManager]::new($manifest.NameTable)
     $namespaces.AddNamespace('appx', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
     $namespaces.AddNamespace('uap3', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/3')

@@ -84,15 +84,16 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
         bool appearanceChanged = _dark != _renderedDark;
         var previous = _state;
         bool camerasChanged = !SameEntries(current.Cameras, previous?.Cameras);
-        if (camerasChanged || previous == null || appearanceChanged)
+        bool inventoryChanged = current.CameraInventoryIncomplete != previous?.CameraInventoryIncomplete;
+        if (camerasChanged || inventoryChanged || appearanceChanged)
         {
-            DockFlyouts.UpdateCameraPage(_cameraPage, current.Cameras, _dark);
+            DockFlyouts.UpdateCameraPage(_cameraPage, current.Cameras, current.CameraInventoryIncomplete, _dark);
         }
 
         UpdateAudio(_speakerPage, _speaker, _speakerRows, current.Output, previous?.Output, current.Outputs, previous?.Outputs, input: false);
         UpdateAudio(_micPage, _mic, _micRows, current.Input, previous?.Input, current.Inputs, previous?.Inputs, input: true);
 
-        if (camerasChanged || current.CameraInventoryIncomplete != previous?.CameraInventoryIncomplete)
+        if (camerasChanged || inventoryChanged)
         {
             var camera = HighestCameraState(current);
             UpdateDockItem(_camera, CameraAsset(camera),

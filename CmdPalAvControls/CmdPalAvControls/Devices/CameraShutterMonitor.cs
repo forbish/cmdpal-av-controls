@@ -64,12 +64,10 @@ internal static partial class WindowsInterop
 
         internal void IgnoreReadSignals() => Volatile.Read(ref _subscription)?.IgnoreReadSignals();
 
-        internal bool? ReadColor(string path)
-        {
-            var subscription = Volatile.Read(ref _subscription);
-            return subscription != null && string.Equals(_path, path, StringComparison.OrdinalIgnoreCase) &&
-                subscription.TryRead(out var flag) ? flag : ReadCamera(path, out _);
-        }
+        internal bool? ReadColor(string path) =>
+            Volatile.Read(ref _subscription) is { } subscription &&
+            string.Equals(_path, path, StringComparison.OrdinalIgnoreCase) &&
+            subscription.TryRead(out var flag) ? flag : ReadCamera(path, out _);
 
         internal void Resume()
         {

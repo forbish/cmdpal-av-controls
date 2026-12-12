@@ -35,8 +35,10 @@ internal sealed class CameraDevices(Action<bool?, bool?>? reportCameraFlags,
 
     internal bool ShutterSettling => Environment.TickCount64 < _confirmShutterUntil;
 
-    internal static string? PairedColorPath(CameraEntry[]? cameras) => cameras == null ? null :
-        Array.Find(cameras, static camera => camera.IsPairedColorInterface && !camera.IsDisabled).InterfaceId;
+    internal long NextCameraRetry => _interfaceRecovery.NextRetry;
+
+    internal static string? PairedColorPath(CameraEntry[]? cameras) =>
+        Array.Find(cameras ?? [], static camera => camera.IsPairedColorInterface && !camera.IsDisabled).InterfaceId;
 
     internal bool ShutterChanged(CameraEntry[]? cameras)
     {
@@ -90,23 +92,10 @@ internal sealed class CameraDevices(Action<bool?, bool?>? reportCameraFlags,
                     await ReadInterfacesAsync(force: true).ConfigureAwait(false);
             }
 
-            // The device can be enabled before its capture interface and privacy property are ready.
-            for (int retry = 0; retry < 4 && reenabled.Length > 0; retry++)
-            {
-                bool missingInterface = reenabled.Any(id => !HasCaptureInterface(id));
-                bool onboardSettling = reenabled.Any(id => IsUsbFunction(id, ModuleColor)) &&
-                    AvDeviceSnapshot.CameraPair(colorFlag, infraredFlag) == DeviceState.Unknown;
-                if (!missingInterface && !onboardSettling)
-                {
-                    break;
-                }
-
-                await Task.Delay(50 * (retry + 1), cancellationToken).ConfigureAwait(false);
-                (cameras, color, colorFlag, infraredFlag) =
-                    await ReadInterfacesAsync(force: true).ConfigureAwait(false);
-            }
-
-            _interfaceRecovery.ConfirmVisible(HasCaptureInterface);
+            var onboardState = AvDeviceSnapshot.CameraPair(colorFlag, infraredFlag);
+            // Let the refresh loop schedule recovery so audio can update between camera reads.
+            _interfaceRecovery.ConfirmReady(id => HasCaptureInterface(id) &&
+                (!_interfaceRecovery.FastRetryPending || !IsUsbFunction(id, ModuleColor) || onboardState != DeviceState.Unknown));
 
             if (colorFlag.HasValue && colorFlag == infraredFlag)
             {
@@ -120,7 +109,6 @@ internal sealed class CameraDevices(Action<bool?, bool?>? reportCameraFlags,
             _lastColorFlag = colorFlag;
 
             reportCameraFlags?.Invoke(colorFlag, infraredFlag);
-            var onboardState = AvDeviceSnapshot.CameraPair(colorFlag, infraredFlag);
             var entries = (cameras?.AsEnumerable() ?? []).Where(camera => camera.IsEnabled && !IsDisabled(CaptureDeviceId(camera)))
                 .Select(camera =>
                 {
@@ -132,7 +120,8 @@ internal sealed class CameraDevices(Action<bool?, bool?>? reportCameraFlags,
                 .Concat(disabledCameras)
                 .OrderBy(camera => camera.InterfaceId, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            return (entries, statusIncomplete || cameras == null);
+            return (entries, statusIncomplete || cameras == null ||
+                (entries.Length == 0 && NextCameraRetry != long.MaxValue));
 
             bool IsDisabled(string? id) => disabledCameras.Any(camera => SameId(camera.InterfaceId, id));
 

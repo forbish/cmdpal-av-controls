@@ -22,12 +22,13 @@ internal static class DockFlyouts
     private static readonly StringComparer DeviceNameOrder = StringComparer.Create(
         CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
 
-    internal static void UpdateCameraPage(CmdPalAvControlsPage page, CameraEntry[]? cameras, bool dark)
+    internal static void UpdateCameraPage(CmdPalAvControlsPage page, CameraEntry[]? cameras, bool inventoryIncomplete, bool dark)
     {
         List<object> body = [Heading("Device", "none")];
         if (cameras is not { Length: > 0 })
         {
-            body.Add(new { type = "TextBlock", text = "No monitored camera", wrap = true, size = "Large", weight = "Bolder" });
+            var message = inventoryIncomplete ? "Camera availability unknown" : "No monitored camera";
+            body.Add(new { type = "TextBlock", text = message, wrap = true, size = "Large", weight = "Bolder" });
         }
 
         foreach (var camera in (cameras ?? []).OrderBy(device => device.Name, DeviceNameOrder)

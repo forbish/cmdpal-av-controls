@@ -17,10 +17,7 @@ public sealed partial class CmdPalAvControls : IExtension, IDisposable
 
     private readonly CmdPalAvControlsCommandsProvider _provider = new();
 
-    public CmdPalAvControls(ManualResetEvent extensionDisposedEvent)
-    {
-        _extensionDisposedEvent = extensionDisposedEvent;
-    }
+    public CmdPalAvControls(ManualResetEvent extensionDisposedEvent) => _extensionDisposedEvent = extensionDisposedEvent;
 
     public object? GetProvider(ProviderType providerType) => providerType == ProviderType.Commands ? _provider : null;
 

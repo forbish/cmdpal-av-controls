@@ -59,14 +59,17 @@ internal static partial class Checks
 
         var recovery = new CameraInterfaceRecovery();
         recovery.Track(["Camera"], _ => true, 0);
-        recovery.ConfirmVisible(_ => false);
-        Check(!recovery.TakeRetry(1999) && recovery.TakeRetry(2000) && !recovery.TakeRetry(3999) &&
-            recovery.TakeRetry(4000), "A delayed camera keeps retrying after the initial enable event");
-        recovery.ConfirmVisible(_ => true);
-        Check(!recovery.TakeRetry(6000), "Camera inventory retries stop when the interface returns");
+        recovery.ConfirmReady(_ => false);
+        Check(recovery.NextRetry == 50 && !recovery.TakeRetry(49) && recovery.TakeRetry(50) &&
+            recovery.NextRetry == 150 && recovery.TakeRetry(150) && recovery.TakeRetry(300) && recovery.TakeRetry(500),
+            "The shared refresh loop can schedule each fast camera retry independently");
+        Check(!recovery.FastRetryPending && recovery.NextRetry == 2500 &&
+            !recovery.TakeRetry(2499) && recovery.TakeRetry(2500), "A missing camera keeps retrying at a slower cadence");
+        recovery.ConfirmReady(_ => true);
+        Check(recovery.NextRetry == long.MaxValue, "Camera retries stop when the interface is ready");
         recovery.Track(["Camera"], _ => true, 6000);
         recovery.Track([], _ => false, 6500);
-        Check(!recovery.TakeRetry(8000), "A device that disappears is dropped from camera recovery");
+        Check(recovery.NextRetry == long.MaxValue, "A device that disappears is dropped from camera recovery");
 
         var cameraDevices = new CameraDevices(null, null, null);
         _ = cameraDevices.UpdateDisabledCameras([("Camera", "Device ID", true)]);
