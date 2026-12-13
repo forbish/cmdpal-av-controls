@@ -36,6 +36,8 @@ Set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` f
 
 Both build workflows restore from the checked-in NuGet lockfiles using nuget.org. Restore audits direct and transitive dependencies. Store builds fail on high or critical findings, or if NuGet cannot fetch advisory data. For dependency or SDK changes, regenerate the affected lockfiles with `dotnet restore --force-evaluate` from the solution directory before committing.
 
+For a Store update, wait for the merged commit's Windows build and artifact verification to pass. Tag that commit with the three-part changelog version, for example `v1.0.0` for MSIX `1.0.0.0`. Before submitting, confirm the candidate's recorded commit matches the tag and verify its SHA-256. If `main` has advanced, build locally from a clean checkout of the tag.
+
 In Partner Center, verify that the listing states the Windows 11 and PowerToys Command Palette Dock requirements, and includes the [privacy policy](PRIVACY.md). Use a manual publishing hold when submission and publication need separate approval. After publication, smoke-test the Store install before adding its product ID to the Command Palette Gallery.
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.

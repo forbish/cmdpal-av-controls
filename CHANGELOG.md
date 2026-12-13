@@ -4,8 +4,8 @@
 
 ## [1.0.0]
 
-- Redesigned the Command Palette and Dock controls and refreshed the extension and Store artwork.
-- Improved device monitoring, camera status and recovery, and Dock flyout behavior when audio or camera devices change.
+- Centred the extension icon and refreshed the Microsoft Store and GitHub artwork.
+- Improved camera re-enable recovery so audio updates can continue while Windows restores the camera interface.
 - Target Windows 11 Desktop, starting with build 22000.
 
 ## [0.0.4]
