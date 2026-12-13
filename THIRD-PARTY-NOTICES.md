@@ -4,6 +4,10 @@ The PowerToys Command Palette scaffold is copyright Microsoft Corporation. The s
 
 The microphone, camera, speaker, Settings, radio, and volume-button artwork comes from Microsoft Fluent System Icons. The flyout PNGs use the Regular 24 px Settings, Add, and Subtract artwork, the Regular and Filled Radio Button pair, or the corresponding Dock artwork from revision `a3de63245b4fa49c30e20d9838593a105affe774`. The package includes the [upstream MIT notice](CmdPalAvControls/CmdPalAvControls/Assets/Controls/FluentIcons-LICENSE.txt). The SVG comments record the source revision. The outline colour is adapted for dark mode, and the unknown state adds a question-mark badge.
 
+## Microsoft Store hero artwork
+
+The [Store hero image](assets/store-hero-headphones.png) is adapted from [Headphones on a laptop by Laurent Jollet](https://unsplash.com/photos/black-and-gray-headphones-on-macbook-pro-btSph6zI4do) under the [Unsplash License](https://unsplash.com/license). The image is cropped to 16:9 with a dark fade at the bottom.
+
 ## PowerToys scaffold license
 
 MIT License
