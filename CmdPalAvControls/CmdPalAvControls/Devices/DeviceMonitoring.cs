@@ -131,6 +131,7 @@ internal static class DeviceMonitoring
                 bool fastFallback = CameraDevices.PairedColorPath(current.Cameras) != null &&
                     (devices.ShutterSettling || !shutter.IsListening);
                 long nextCamera = fastFallback ? Math.Min(nextShutterPoll, nextCameraHealth) : nextCameraHealth;
+                nextCamera = Math.Min(nextCamera, devices.NextCameraRetry);
                 int timeout = (int)Math.Clamp(Math.Min(nextCamera, nextAudioRecheck) - Environment.TickCount64, 0, cameraHealthPollMs);
                 changes = await queue.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
                 long now = Environment.TickCount64;
@@ -169,6 +170,11 @@ internal static class DeviceMonitoring
                 {
                     changes |= DeviceChange.ShutterFallback;
                     nextShutterPoll = now + shutterPollMs;
+                }
+
+                if (now >= devices.NextCameraRetry)
+                {
+                    changes |= DeviceChange.Camera;
                 }
             }
         }

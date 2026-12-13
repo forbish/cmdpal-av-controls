@@ -16,12 +16,8 @@ internal sealed partial class CmdPalAvControlsPage : ContentPage
     private readonly Action? _refresh;
     private readonly CardContent _card = new() { DataJson = "{}" };
 
-    internal CmdPalAvControlsPage(string id, string title, Action? refresh = null)
-    {
-        Id = id;
-        Name = title;
-        _refresh = refresh;
-    }
+    internal CmdPalAvControlsPage(string id, string title, Action? refresh = null) =>
+        (Id, Name, _refresh) = (id, title, refresh);
 
     public override IContent[] GetContent()
     {

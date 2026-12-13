@@ -13,6 +13,8 @@ internal sealed class AvDeviceReader(Action<bool?, bool?>? reportCameraFlags = n
 
     internal bool ShutterSettling => _camera.ShutterSettling;
 
+    internal long NextCameraRetry => _camera.NextCameraRetry;
+
     internal Task<AvDeviceSnapshot> ReadAsync(CancellationToken cancellationToken) =>
         ReadAsync(default, DeviceChange.All, cancellationToken);
 

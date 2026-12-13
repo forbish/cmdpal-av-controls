@@ -65,7 +65,8 @@ $artwork = Get-ChildItem -LiteralPath (Join-Path $project 'Assets') -Recurse -Fi
     Where-Object Extension -in '.png', '.svg'
 $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
 try {
-    $repoArtwork = 'ExtensionIcon.svg', 'ExtensionIcon.png', 'social-preview.png', 'dock-controls.png', 'microphone-flyout.png'
+    $repoArtwork = 'ExtensionIcon.svg', 'ExtensionIcon.png', 'social-preview.png', 'social-backdrop.jpg',
+        'dock-controls.png', 'microphone-flyout.png', 'store-hero-headphones.png'
     $extraArtwork = $archive.Entries | Where-Object { $_.Name -in $repoArtwork }
     if ($extraArtwork) {
         throw "Unexpected repository artwork in the MSIX: $($extraArtwork.FullName -join ', ')"
@@ -120,6 +121,15 @@ try {
     if ($manifest.Package.Properties.DisplayName -cne $source.Package.Properties.DisplayName -or
         $manifest.Package.Properties.PublisherDisplayName -cne $source.Package.Properties.PublisherDisplayName) {
         throw 'The packaged display name or publisher differs from the source manifest.'
+    }
+
+    $expectedTarget = $source.Package.Dependencies.TargetDeviceFamily
+    $actualTarget = $manifest.Package.Dependencies.TargetDeviceFamily
+    if ($expectedTarget -isnot [Xml.XmlElement] -or $actualTarget -isnot [Xml.XmlElement] -or
+        $actualTarget.GetAttribute('Name') -cne $expectedTarget.GetAttribute('Name') -or
+        $actualTarget.GetAttribute('MinVersion') -cne $expectedTarget.GetAttribute('MinVersion') -or
+        $actualTarget.GetAttribute('MaxVersionTested') -cne $expectedTarget.GetAttribute('MaxVersionTested')) {
+        throw 'The packaged Windows device family or version range differs from the source manifest.'
     }
 
     $namespaces = [Xml.XmlNamespaceManager]::new($manifest.NameTable)
