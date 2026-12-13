@@ -2,6 +2,11 @@ name: Store candidate build
 
 on:
   workflow_dispatch:
+    inputs:
+      trial:
+        description: Build a trial bundle for local evaluation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,12 +37,14 @@ jobs:
           STORE_PACKAGE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_TRIAL: ${{ inputs.trial }}
         run: |
           ./Build-StorePackage.ps1 -PackageName $env:STORE_PACKAGE_NAME `
-            -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME
+            -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME `
+            -Trial:($env:STORE_TRIAL -eq 'true')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cmdpal-av-controls-store-candidate
-          path: CmdPalAvControls/CmdPalAvControls/AppPackages/Store/CmdPalAvControls-store.msixbundle*
+          name: ${{ inputs.trial && 'cmdpal-av-controls-trial' || 'cmdpal-av-controls-store-candidate' }}
+          path: CmdPalAvControls/CmdPalAvControls/AppPackages/Store/Candidate/CmdPalAvControls-*.msixbundle*
           if-no-files-found: error
           retention-days: 14
