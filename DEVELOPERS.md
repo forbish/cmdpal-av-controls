@@ -32,7 +32,7 @@ Reload Command Palette extensions, then pin **Speaker**, **Microphone**, or **Ca
 
 ## Build a Store candidate
 
-After Partner Center assigns the product identity, set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` under the repository's Actions variables. Dispatch **Store candidate build** from `main` to build and verify an unsigned x64 and ARM64 bundle. The workflow uses the version in `Package.appxmanifest` and uploads the bundle and SHA-256 checksum for manual review in Partner Center. The development manifest stays reusable for local registration.
+Set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` from Partner Center. Dispatch **Store candidate build** from `main` or run `CmdPalAvControls/Build-StorePackage.ps1` on Windows from a clean reviewed checkout with PowerShell 7 and Python 3. The default submission candidate requires a matching changelog version, such as `0.0.4` for MSIX package `0.0.4.0`. Both entry points build and verify an unsigned x64 and ARM64 bundle and record the source commit, package version and SHA-256 before manual submission. A trial dispatch or local `-Trial` builds a distinctly named bundle and records `trial: true`. Both use the rotating `Store/Candidate` directory. Previously released files directly under `Store` are preserved.
 
 Both build workflows restore from the checked-in NuGet lockfiles using nuget.org. Restore audits direct and transitive dependencies. Store builds fail on high or critical findings, or if NuGet cannot fetch advisory data. For dependency or SDK changes, regenerate the affected lockfiles with `dotnet restore --force-evaluate` from the solution directory before committing.
 

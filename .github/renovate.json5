@@ -1,18 +1,24 @@
 {
-  $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  extends: ["config:recommended"],
-  enabledManagers: ["nuget", "github-actions"],
-  platformAutomerge: false,
-  packageRules: [
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["nuget", "github-actions"],
+  "addLabels": ["dependencies"],
+  "platformAutomerge": false,
+  "packageRules": [
     {
-      matchManagers: ["nuget", "github-actions"],
-      automerge: false,
+      "matchManagers": ["nuget", "github-actions"],
+      "automerge": false
     },
     {
-      description: "Keep SDK updates on .NET 10 until the project changes its target framework",
-      matchDatasources: ["dotnet-version"],
-      matchPackageNames: ["dotnet-sdk"],
-      allowedVersions: "<11",
+      "description": "Keep SDK updates on .NET 10 until the project changes its target framework",
+      "matchDatasources": ["dotnet-version"],
+      "matchPackageNames": ["dotnet-sdk"],
+      "allowedVersions": "<11"
     },
-  ],
+    {
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/release-changelog.yml"],
+      "enabled": false
+    }
+  ]
 }
