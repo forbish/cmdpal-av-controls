@@ -8,10 +8,20 @@ param(
     [string]$Publisher,
     [Parameter(Mandatory)]
     [ValidatePattern('\S')]
-    [string]$PublisherDisplayName
+    [string]$PublisherDisplayName,
+    [switch]$Trial
 )
 
 $ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$commit = git -C $root rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Could not identify the candidate source commit.' }
+$workingChanges = git -C $root status --porcelain --untracked-files=all
+if ($LASTEXITCODE -ne 0) { throw 'Could not verify the candidate source checkout.' }
+if (!$Trial) {
+    if ($workingChanges) { throw 'A submission candidate requires a clean checkout.' }
+    & (Join-Path $root 'scripts/check-msix-release.ps1') -Manifest 'CmdPalAvControls/CmdPalAvControls/Package.appxmanifest'
+}
 $project = Join-Path $PSScriptRoot 'CmdPalAvControls'
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $project 'Package.appxmanifest') -Raw
 if ($Publisher -eq $manifest.Package.Identity.Publisher) {
@@ -77,7 +87,8 @@ try {
         '"{0}" "{1}"' -f $package.FullName, $package.Name
     }
     @('[Files]') + $mappingEntries | Set-Content -LiteralPath $mapping -Encoding utf8BOM
-    $bundle = Join-Path $staging 'CmdPalAvControls-store.msixbundle'
+    $name = if ($Trial) { 'CmdPalAvControls-trial.msixbundle' } else { 'CmdPalAvControls-store.msixbundle' }
+    $bundle = Join-Path $staging $name
     & $makeAppx.FullName bundle /bv $version /f $mapping /p $bundle
     if ($LASTEXITCODE -ne 0) {
         throw 'MakeAppx could not create the Store bundle.'
@@ -106,6 +117,14 @@ try {
 
     $bundleHash = (Get-FileHash -LiteralPath $bundle).Hash.ToLowerInvariant()
     "$bundleHash *$([IO.Path]::GetFileName($bundle))" | Set-Content -LiteralPath "$bundle.sha256" -Encoding ascii
+    [ordered]@{
+        commit = $commit
+        version = $version
+        file = $name
+        sha256 = $bundleHash
+        trial = $Trial.IsPresent
+        dirty = [bool]$workingChanges
+    } | ConvertTo-Json | Set-Content -LiteralPath "$bundle.json" -Encoding utf8
 
     if (Test-Path -LiteralPath $candidate) {
         $current = Get-Item -LiteralPath $candidate
