@@ -23,7 +23,7 @@ Shows the highest reported state across available webcams. Open it to see each c
 
 ## Get started
 
-On Windows 11, follow the [development install instructions](DEVELOPERS.md#build-and-register-locally), then pin **Speaker**, **Microphone**, or **Camera** individually in Dock edit mode. For an icon-only pin, right-click it in edit mode and turn off **Show Titles**.
+On Windows 11, [install from the Microsoft Store](https://apps.microsoft.com/detail/9NJTL6N31851), then pin **Speaker**, **Microphone**, or **Camera** individually in Dock edit mode. For an icon-only pin, right-click it in edit mode and turn off **Show Titles**.
 
 Each device row has a Settings cog. A slash indicates audio mute or that all listed cameras are blocked or disabled. A question mark indicates an unavailable reading.
 

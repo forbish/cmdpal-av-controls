@@ -31,13 +31,15 @@ foreach ($size in 16, 24, 32, 48, 256) {
 }
 
 $ui = Join-Path $PSScriptRoot 'dock-controls.png'
+# CC0 photo by Jesiane, cropped from https://commons.wikimedia.org/wiki/File:Ile_des_pins_new_caledonia.jpg
+$backdrop = Join-Path $PSScriptRoot 'social-backdrop.jpg'
 $preview = Join-Path $PSScriptRoot 'social-preview.png'
 $regular = (Join-Path $env:WINDIR 'Fonts/segoeui.ttf').Replace('\', '/')
 $bold = (Join-Path $env:WINDIR 'Fonts/segoeuib.ttf').Replace('\', '/')
-& $magick -size 1280x640 xc:'#17222d' `
-    -fill '#202e3b' -draw 'roundrectangle 90,155 420,485 48,48' `
+& $magick $backdrop -fill '#101b2a' -colorize 72% `
+    -fill '#000000' -draw 'roundrectangle 90,155 420,485 48,48' `
     '(' -background none -density 200 "RSVG:$source" -resize 270x270 ')' -geometry +120+185 -composite `
     -density 72 -font $bold -fill '#f6f8fa' -pointsize 72 -annotate +493+287 'Audio and' -annotate +493+371 'Video Controls' `
     -font $regular -fill '#becbd7' -pointsize 30 -annotate +497+210 'POWERTOYS COMMAND PALETTE DOCK' `
-    '(' $ui -resize 420x ')' -geometry +498+416 -composite -depth 8 -strip $preview
+    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize 420x ')' -geometry +498+416 -composite -depth 8 -strip $preview
 if ($LASTEXITCODE) { throw "Could not render $preview" }
