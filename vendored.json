@@ -25,6 +25,12 @@
           "target": "scripts/release-changelog.py",
           "digest": "sha256:602dd55705aec1d16f89b05f96471384fb0ba32e188af454b5a52316bacca0bb",
           "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/f92cafcd8a98f9449fb25a9621f230c19c8755d3/tools/release-changelog.py"
+        },
+        {
+          "source": "release/release-gate.py",
+          "target": "scripts/release-gate.py",
+          "digest": "sha256:15a684dbf076949aac419e16301c8768075cf195a846561f2f61d0815406b286",
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/f92cafcd8a98f9449fb25a9621f230c19c8755d3/release/release-gate.py"
         }
       ],
       "currentValue": "library",

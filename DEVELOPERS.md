@@ -42,6 +42,10 @@ In Partner Center, verify that the listing states the Windows 11 and PowerToys C
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
+## Publish a GitHub source release
+
+Run **Publish GitHub source release** from `main` with an existing tag such as `v1.0.0`. **Preview** verifies the tagged manifest and changelog, reuses successful Windows build, artifact verification, and CodeQL checks on that exact commit, and displays the notes in the run summary. Run **Draft** to create the GitHub release, then **Publish** after reviewing it. The release includes GitHub's source archives and a Store link. Store packaging and submission use their own process.
+
 ## Diagnose devices
 
 Run these commands from the same `CmdPalAvControls` solution directory.
