@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -69,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_SHA: ${{ steps.ref.outputs.sha }}
-          RELEASE_CHECKS: '["Test and package (x64)", "Verify published CI artifact", "Analyze (actions)", "Analyze (csharp)"]'
+          RELEASE_CHECKS: '["Test and package (x64)", "Verify published CI artifact", "Analyze (actions)", "Analyze (csharp)", "Analyze (python)"]'
         run: |
           cd "$RUNNER_TEMP/release-source"
           notes="$RUNNER_TEMP/release-notes.md"
@@ -98,7 +98,7 @@ jobs:
           RELEASE_NOTES: ${{ needs.verify.outputs.notes }}
           RELEASE_OPERATION: ${{ inputs.operation }}
         run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
           if [[ "$current" != "$RELEASE_SHA" ]]; then
             echo 'The release tag moved after verification.' >&2
             exit 1
