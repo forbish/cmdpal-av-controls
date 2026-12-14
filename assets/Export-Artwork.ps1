@@ -7,12 +7,18 @@ $source = Join-Path $PSScriptRoot 'ExtensionIcon.svg'
 $packageAssets = Join-Path $PSScriptRoot '../CmdPalAvControls/CmdPalAvControls/Assets'
 
 function Export-Icon($path, $width, $height, $iconSize) {
-    & $magick -background none -density 384 "RSVG:$source" -resize "${iconSize}x${iconSize}" `
+    $density = [Math]::Max(384, [Math]::Ceiling($iconSize * 96 / 256))
+    & $magick -background none -density $density "RSVG:$source" -resize "${iconSize}x${iconSize}" `
         -gravity center -extent "${width}x${height}" -strip "PNG32:$path"
     if ($LASTEXITCODE) { throw "Could not render $path" }
 }
 
 Export-Icon (Join-Path $PSScriptRoot 'ExtensionIcon.png') 256 256 256
+Export-Icon (Join-Path $PSScriptRoot 'store-box-art.png') 1080 1080 1080
+foreach ($size in 71, 150, 300) {
+    Export-Icon (Join-Path $PSScriptRoot "store-tile-$size.png") $size $size $size
+}
+
 Export-Icon (Join-Path $packageAssets 'StoreLogo.png') 50 50 50
 Export-Icon (Join-Path $packageAssets 'StoreLogo.scale-200.png') 100 100 100
 Export-Icon (Join-Path $packageAssets 'LockScreenLogo.scale-200.png') 48 48 46

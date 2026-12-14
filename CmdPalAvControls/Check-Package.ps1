@@ -66,7 +66,8 @@ $artwork = Get-ChildItem -LiteralPath (Join-Path $project 'Assets') -Recurse -Fi
 $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
 try {
     $repoArtwork = 'ExtensionIcon.svg', 'ExtensionIcon.png', 'social-preview.png', 'social-backdrop.jpg',
-        'dock-controls.png', 'microphone-flyout.png', 'store-hero-headphones.png'
+        'dock-controls.png', 'microphone-flyout.png', 'store-hero-headphones.png', 'store-box-art.png',
+        'store-tile-71.png', 'store-tile-150.png', 'store-tile-300.png'
     $extraArtwork = $archive.Entries | Where-Object { $_.Name -in $repoArtwork }
     if ($extraArtwork) {
         throw "Unexpected repository artwork in the MSIX: $($extraArtwork.FullName -join ', ')"
