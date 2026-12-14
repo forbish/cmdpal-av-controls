@@ -45,5 +45,7 @@ $bold = (Join-Path $env:WINDIR 'Fonts/segoeuib.ttf').Replace('\', '/')
     '(' -background none -density 200 "RSVG:$source" -resize 270x270 ')' -geometry +120+185 -composite `
     -density 72 -font $bold -fill '#f6f8fa' -pointsize 72 -annotate +493+287 'Audio and' -annotate +493+371 'Video Controls' `
     -font $regular -fill '#becbd7' -pointsize 30 -annotate +497+210 'POWERTOYS COMMAND PALETTE DOCK' `
-    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize 420x ')' -geometry +498+416 -composite -depth 8 -strip $preview
+    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize '420x48!' `
+        '(' -size 420x48 xc:black -fill white -draw 'roundrectangle 0,0 419,47 8,8' ')' `
+        -alpha off -compose CopyOpacity -composite ')' -geometry +498+416 -compose Over -composite -depth 8 -strip $preview
 if ($LASTEXITCODE) { throw "Could not render $preview" }
