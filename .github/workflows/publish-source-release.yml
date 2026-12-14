@@ -1,0 +1,34 @@
+name: Publish GitHub source release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v1.0.0)
+        required: true
+        type: string
+      operation:
+        description: Preview notes, create a draft, or publish an existing draft
+        type: choice
+        options: [preview, draft, publish]
+        default: preview
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.deleted && !contains(github.ref_name, '-'))
+    uses: ./.github/workflows/release-source.yml
+    permissions:
+      checks: read
+      contents: write
+    with:
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      operation: ${{ inputs.operation || 'preview' }}
+      title: Audio and Video Controls ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      msix-manifest: CmdPalAvControls/CmdPalAvControls/Package.appxmanifest
+      checks: '["Test and package (x64)", "Verify published CI artifact", "Analyze (actions)", "Analyze (csharp)", "Analyze (python)"]'
+      notes-footer: See the [Microsoft Store listing](https://apps.microsoft.com/detail/9NJTL6N31851). Store availability follows its own rollout.

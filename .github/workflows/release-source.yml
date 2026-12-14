@@ -1,0 +1,164 @@
+name: Publish verified source release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      checks:
+        required: true
+        type: string
+      title:
+        required: true
+        type: string
+      operation:
+        default: preview
+        type: string
+      msix-manifest:
+        default: ""
+        type: string
+      notes-footer:
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-source-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.ref_protected &&
+      ((github.event_name == 'push' && !github.event.deleted && github.ref == format('refs/tags/{0}', inputs.tag)) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+      notes: ${{ steps.gate.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the existing tag
+        id: ref
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a stable release tag in the form vMAJOR.MINOR.PATCH.' >&2
+            exit 1
+          fi
+          sha=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$sha" == "$(git rev-parse --verify "$GITHUB_SHA^{commit}")" ]]
+          fi
+          git merge-base --is-ancestor "$sha" HEAD
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Read release metadata from the tag
+        env:
+          RELEASE_SHA: ${{ steps.ref.outputs.sha }}
+          MSIX_MANIFEST: ${{ inputs.msix-manifest }}
+        run: |
+          evidence="$RUNNER_TEMP/release-source"
+          # Read metadata from the tag and use the helpers on the default branch.
+          git worktree add --detach --no-checkout "$evidence" "$RELEASE_SHA"
+          git show "$RELEASE_SHA:CHANGELOG.md" > "$evidence/CHANGELOG.md"
+          if [[ -n "$MSIX_MANIFEST" ]]; then
+            [[ "$MSIX_MANIFEST" =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$ ]]
+            [[ "/$MSIX_MANIFEST/" != *"/../"* && "/$MSIX_MANIFEST/" != *"/./"* ]]
+            mkdir -p "$evidence/$(dirname "$MSIX_MANIFEST")" "$evidence/scripts"
+            git show "$RELEASE_SHA:$MSIX_MANIFEST" > "$evidence/$MSIX_MANIFEST"
+            cp scripts/check-msix-release.ps1 scripts/release-changelog.py "$evidence/scripts/"
+          fi
+      - name: Verify tagged source and existing CI
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_SHA: ${{ steps.ref.outputs.sha }}
+          RELEASE_CHECKS: ${{ inputs.checks }}
+          MSIX_MANIFEST: ${{ inputs.msix-manifest }}
+          NOTES_FOOTER: ${{ inputs.notes-footer }}
+        run: |
+          cd "$RUNNER_TEMP/release-source"
+          notes="$RUNNER_TEMP/release-notes.md"
+          if [[ -n "$MSIX_MANIFEST" ]]; then
+            pwsh -NoProfile -File scripts/check-msix-release.ps1 -Manifest "$MSIX_MANIFEST" -Tag "$RELEASE_TAG"
+          fi
+          wait_seconds=0
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then wait_seconds=240; fi
+          python3 "$GITHUB_WORKSPACE/scripts/release-gate.py" --tag "$RELEASE_TAG" \
+            --profile source --repository "$GITHUB_REPOSITORY" --sha "$RELEASE_SHA" \
+            --checks "$RELEASE_CHECKS" --app-id 15368 --wait-seconds "$wait_seconds" --notes-file "$notes"
+          if [[ -n "$NOTES_FOOTER" ]]; then printf '\n%s\n' "$NOTES_FOOTER" >> "$notes"; fi
+          printf 'notes=%s\n' "$(base64 -w0 "$notes")" >> "$GITHUB_OUTPUT"
+          printf 'Verified source release %s at `%s`.\n\n' "$RELEASE_TAG" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat "$notes" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: github.event_name == 'push' || inputs.operation == 'draft' || inputs.operation == 'publish'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Draft or publish the verified source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+          RELEASE_NOTES: ${{ needs.verify.outputs.notes }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
+          RELEASE_TITLE: ${{ inputs.title }}
+        run: |
+          require_tag_target() {
+            local current
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
+            [[ "$current" == "$RELEASE_SHA" ]] || {
+              echo 'The release tag no longer matches the verified commit.' >&2
+              return 1
+            }
+          }
+          require_tag_target
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then RELEASE_OPERATION=auto; fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          printf '%s' "$RELEASE_NOTES" | base64 --decode > "$notes"
+          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | first // null')
+          if [[ "$release" == null ]]; then
+            if [[ "$RELEASE_OPERATION" == publish ]]; then
+              echo 'Create and review a draft first.' >&2
+              exit 1
+            fi
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "$RELEASE_TITLE" --notes-file "$notes"
+          elif [[ "$RELEASE_OPERATION" == auto ]] &&
+            jq -e '.draft == false and .immutable and (.assets | length == 0)' <<< "$release" >/dev/null; then
+            echo 'This immutable source release is already published.'
+            exit 0
+          else
+            jq -e '.draft and (.prerelease == false) and (.assets | length == 0)' <<< "$release" >/dev/null
+            if [[ "$RELEASE_OPERATION" == auto ]]; then
+              # A manually edited draft requires explicit review and publish.
+              jq -e --arg title "$RELEASE_TITLE" --rawfile notes "$notes" '
+                .name == $title and (.body | rtrimstr("\n")) == ($notes | rtrimstr("\n"))' \
+                <<< "$release" >/dev/null
+            fi
+          fi
+          if [[ "$RELEASE_OPERATION" == draft ]]; then exit 0; fi
+          require_tag_target
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isImmutable,assets \
+            --jq '(.isDraft == false) and .isImmutable and (.assets | length == 0)' | grep -Fx true

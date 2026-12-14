@@ -17,7 +17,7 @@
     },
     {
       "matchManagers": ["github-actions"],
-      "matchFileNames": [".github/workflows/release-changelog.yml"],
+      "matchFileNames": [".github/workflows/release-changelog.yml", ".github/workflows/release-source.yml"],
       "enabled": false
     }
   ]
