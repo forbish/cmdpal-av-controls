@@ -6,28 +6,32 @@ $magick = (Get-Command magick.exe -ErrorAction Stop).Source
 $source = Join-Path $PSScriptRoot 'ExtensionIcon.svg'
 $packageAssets = Join-Path $PSScriptRoot '../CmdPalAvControls/CmdPalAvControls/Assets'
 
-function Export-Icon($path, $width, $height, $iconSize) {
-    & $magick -background none -density 384 "RSVG:$source" -resize "${iconSize}x${iconSize}" `
+function Export-Icon($path, $width, $height = $width, $iconSize = [Math]::Min($width, $height)) {
+    $density = [Math]::Max(384, [Math]::Ceiling($iconSize * 96 / 256))
+    & $magick -background none -density $density "RSVG:$source" -resize "${iconSize}x${iconSize}" `
         -gravity center -extent "${width}x${height}" -strip "PNG32:$path"
     if ($LASTEXITCODE) { throw "Could not render $path" }
 }
 
-Export-Icon (Join-Path $PSScriptRoot 'ExtensionIcon.png') 256 256 256
-Export-Icon (Join-Path $packageAssets 'StoreLogo.png') 50 50 50
-Export-Icon (Join-Path $packageAssets 'StoreLogo.scale-200.png') 100 100 100
-Export-Icon (Join-Path $packageAssets 'LockScreenLogo.scale-200.png') 48 48 46
+Export-Icon (Join-Path $PSScriptRoot 'ExtensionIcon.png') 256
+Export-Icon (Join-Path $PSScriptRoot 'store-box-art.png') 1080
+foreach ($size in 71, 150, 300) {
+    Export-Icon (Join-Path $PSScriptRoot "store-tile-$size.png") $size
+}
+
+Export-Icon (Join-Path $packageAssets 'StoreLogo.png') 50
+Export-Icon (Join-Path $packageAssets 'StoreLogo.scale-200.png') 100
+Export-Icon (Join-Path $packageAssets 'LockScreenLogo.scale-200.png') 48
 Export-Icon (Join-Path $packageAssets 'SplashScreen.scale-200.png') 1240 600 406
 Export-Icon (Join-Path $packageAssets 'Wide310x150Logo.scale-200.png') 620 300 202
 
 foreach ($scale in 100, 200, 400) {
-    $small = 44 * $scale / 100
-    $medium = 150 * $scale / 100
-    Export-Icon (Join-Path $packageAssets "Square44x44Logo.scale-$scale.png") $small $small ([int]($small * 0.9))
-    Export-Icon (Join-Path $packageAssets "Square150x150Logo.scale-$scale.png") $medium $medium ([int]($medium * 0.88))
+    Export-Icon (Join-Path $packageAssets "Square44x44Logo.scale-$scale.png") (44 * $scale / 100)
+    Export-Icon (Join-Path $packageAssets "Square150x150Logo.scale-$scale.png") (150 * $scale / 100)
 }
 
 foreach ($size in 16, 24, 32, 48, 256) {
-    Export-Icon (Join-Path $packageAssets "Square44x44Logo.targetsize-${size}_altform-unplated.png") $size $size $size
+    Export-Icon (Join-Path $packageAssets "Square44x44Logo.targetsize-${size}_altform-unplated.png") $size
 }
 
 $ui = Join-Path $PSScriptRoot 'dock-controls.png'
@@ -41,5 +45,7 @@ $bold = (Join-Path $env:WINDIR 'Fonts/segoeuib.ttf').Replace('\', '/')
     '(' -background none -density 200 "RSVG:$source" -resize 270x270 ')' -geometry +120+185 -composite `
     -density 72 -font $bold -fill '#f6f8fa' -pointsize 72 -annotate +493+287 'Audio and' -annotate +493+371 'Video Controls' `
     -font $regular -fill '#becbd7' -pointsize 30 -annotate +497+210 'POWERTOYS COMMAND PALETTE DOCK' `
-    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize 420x ')' -geometry +498+416 -composite -depth 8 -strip $preview
+    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize '420x48!' `
+        '(' -size 420x48 xc:black -fill white -draw 'roundrectangle 0,0 419,47 8,8' ')' `
+        -alpha off -compose CopyOpacity -composite ')' -geometry +498+416 -compose Over -composite -depth 8 -strip $preview
 if ($LASTEXITCODE) { throw "Could not render $preview" }
