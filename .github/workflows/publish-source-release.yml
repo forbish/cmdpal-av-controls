@@ -1,6 +1,8 @@
 name: Publish GitHub source release
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -10,110 +12,23 @@ on:
       operation:
         description: Preview notes, create a draft, or publish an existing draft
         type: choice
-        options:
-          - preview
-          - draft
-          - publish
+        options: [preview, draft, publish]
         default: preview
 
 permissions:
   contents: read
 
-concurrency:
-  group: github-source-release
-  cancel-in-progress: false
-
 jobs:
-  verify:
-    if: github.ref == 'refs/heads/main' && github.ref_protected
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  release:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.deleted && !contains(github.ref_name, '-'))
+    uses: ./.github/workflows/release-source.yml
     permissions:
-      contents: read
       checks: read
-    outputs:
-      sha: ${{ steps.ref.outputs.sha }}
-      notes: ${{ steps.gate.outputs.notes }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Resolve the existing tag
-        id: ref
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo 'Expected a stable release tag in the form vMAJOR.MINOR.PATCH.' >&2
-            exit 1
-          fi
-          sha=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
-          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Read release metadata from the tag
-        env:
-          RELEASE_SHA: ${{ steps.ref.outputs.sha }}
-        run: |
-          evidence="$RUNNER_TEMP/release-source"
-          manifest='CmdPalAvControls/CmdPalAvControls/Package.appxmanifest'
-          # Read only metadata from the tag. Run the reviewed helpers from main.
-          git worktree add --detach --no-checkout "$evidence" "$RELEASE_SHA"
-          mkdir -p "$evidence/$(dirname "$manifest")" "$evidence/scripts"
-          git show "$RELEASE_SHA:$manifest" > "$evidence/$manifest"
-          git show "$RELEASE_SHA:CHANGELOG.md" > "$evidence/CHANGELOG.md"
-          cp scripts/check-msix-release.ps1 scripts/release-changelog.py "$evidence/scripts/"
-      - name: Verify tagged source and existing CI
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          RELEASE_SHA: ${{ steps.ref.outputs.sha }}
-          RELEASE_CHECKS: '["Test and package (x64)", "Verify published CI artifact", "Analyze (actions)", "Analyze (csharp)", "Analyze (python)"]'
-        run: |
-          cd "$RUNNER_TEMP/release-source"
-          notes="$RUNNER_TEMP/release-notes.md"
-          pwsh -NoProfile -File scripts/check-msix-release.ps1 -Manifest CmdPalAvControls/CmdPalAvControls/Package.appxmanifest -Tag "$RELEASE_TAG"
-          python3 "$GITHUB_WORKSPACE/scripts/release-gate.py" --tag "$RELEASE_TAG" \
-            --profile source --repository "$GITHUB_REPOSITORY" --sha "$RELEASE_SHA" \
-            --checks "$RELEASE_CHECKS" --app-id 15368 --notes-file "$notes"
-          printf '\nGet the app from the [Microsoft Store](https://apps.microsoft.com/detail/9NJTL6N31851). Store availability follows its own rollout.\n' >> "$notes"
-          printf 'notes=%s\n' "$(base64 -w0 "$notes")" >> "$GITHUB_OUTPUT"
-          printf 'Verified source release %s at `%s`.\n\n' "$RELEASE_TAG" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
-          cat "$notes" >> "$GITHUB_STEP_SUMMARY"
-
-  publish:
-    if: inputs.operation == 'draft' || inputs.operation == 'publish'
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
       contents: write
-    steps:
-      - name: Draft or publish the verified source release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
-          RELEASE_NOTES: ${{ needs.verify.outputs.notes }}
-          RELEASE_OPERATION: ${{ inputs.operation }}
-        run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
-          if [[ "$current" != "$RELEASE_SHA" ]]; then
-            echo 'The release tag moved after verification.' >&2
-            exit 1
-          fi
-          if [[ "$RELEASE_OPERATION" == 'draft' ]]; then
-            notes="$RUNNER_TEMP/release-notes.md"
-            printf '%s' "$RELEASE_NOTES" | base64 --decode > "$notes"
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "Audio and Video Controls $RELEASE_TAG" --notes-file "$notes"
-          else
-            draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --json isDraft,assets --jq '.isDraft and (.assets | length == 0)')
-            if [[ "$draft" != 'true' ]]; then
-              echo 'Expected an existing draft with no uploaded assets.' >&2
-              exit 1
-            fi
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
-          fi
+    with:
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      operation: ${{ inputs.operation || 'preview' }}
+      title: Audio and Video Controls ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      msix-manifest: CmdPalAvControls/CmdPalAvControls/Package.appxmanifest
+      checks: '["Test and package (x64)", "Verify published CI artifact", "Analyze (actions)", "Analyze (csharp)", "Analyze (python)"]'
+      notes-footer: See the [Microsoft Store listing](https://apps.microsoft.com/detail/9NJTL6N31851). Store availability follows its own rollout.

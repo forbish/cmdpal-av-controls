@@ -44,7 +44,16 @@ If a local build is interrupted while moving the candidate, inspect `Store/.stag
 
 ## Publish a GitHub source release
 
-Run **Publish GitHub source release** from `main` with an existing tag such as `v1.0.0`. **Preview** verifies the tagged manifest and changelog, reuses successful Windows build, artifact verification, and CodeQL checks on that exact commit, and displays the notes in the run summary. Run **Draft** to create the GitHub release, then **Publish** after reviewing it. The release includes GitHub's source archives and a Store link. Store packaging and submission use their own process.
+After the merged commit passes Windows CI and CodeQL, create the protected
+stable tag for the checked manifest and changelog version. A new tag push
+automatically publishes an immutable GitHub release with source archives and
+notes. The publisher reuses existing checks on the tagged commit.
+
+For a tag created before this workflow was installed or to recover an
+interrupted publication, run **Publish GitHub source release** from protected
+`main`. Use **Preview**, then **Draft** and **Publish** after reviewing the
+notes. The notes link to the Microsoft Store listing. Store packaging and
+submission have their own process.
 
 ## Diagnose devices
 
