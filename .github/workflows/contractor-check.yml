@@ -16,4 +16,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the pinned files
-        uses: forbish/contractor@5c0e7dc3665fac8ff976b01200c97c43d73db890 # v1.0.0
+        uses: forbish/contractor@fbb8049ce046a3445e92c218961da5b9a901fd13 # v1.0.1
