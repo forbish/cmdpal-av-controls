@@ -1,0 +1,18 @@
+name: Contractor drift check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contractor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: forbish/contractor@5c0e7dc3665fac8ff976b01200c97c43d73db890 # v1.0.0
