@@ -40,7 +40,10 @@ Run `./assets/Export-Artwork.ps1` on Windows after changing the logo, Dock captu
 | `assets/dock-controls.png` and `assets/social-backdrop.jpg` | Dock screenshot and cropped photo for the social preview. Replace the capture when the pins change. |
 | Flyout screenshots in `assets/` | Original captures for the README and Store. Recapture these when the UI changes. |
 | `assets/store-hero-headphones.png` | Finished Windows and Xbox banner. See [third-party notices](THIRD-PARTY-NOTICES.md) for the photo and crop. |
-| `CmdPalAvControls/CmdPalAvControls/Assets/Controls/` | Runtime artwork. The Dock uses paired light and dark SVGs. Flyouts use PNGs. These files are maintained separately from the logo exporter. Keep the Fluent licence with them. |
+| `CmdPalAvControls/CmdPalAvControls/Assets/Controls/` | Runtime artwork. The Dock uses paired light and dark SVGs. Camera and mute flyout glyphs reuse these sources. Keep the Fluent licence with them. |
+| `assets/flyout/` | Fluent glyphs unique to the flyouts and the custom pressed background. The exporter derives both themes and renders at twice the display size. |
+
+Run `./assets/Export-Flyouts.ps1` for the flyouts alone. The full artwork export also runs this step. Add new icons to the appropriate source map in that script and to the required assets in `CmdPalAvControls/Check-Package.ps1`. Review the generated PNGs alongside their sources.
 
 Windows selects package logo variants by scale or target size. The Gallery PNG and the 150 px and 300 px Store tiles are copies of matching package images. The root copies keep upload files together and stay outside the MSIX.
 

@@ -6,6 +6,8 @@ $magick = (Get-Command magick.exe -ErrorAction Stop).Source
 $source = Join-Path $PSScriptRoot 'ExtensionIcon.svg'
 $packageAssets = Join-Path $PSScriptRoot '../CmdPalAvControls/CmdPalAvControls/Assets'
 
+& (Join-Path $PSScriptRoot 'Export-Flyouts.ps1')
+
 function Export-Icon($path, $width, $height = $width, $iconSize = [Math]::Min($width, $height)) {
     $density = [Math]::Max(384, [Math]::Ceiling($iconSize * 96 / 256))
     & $magick -background none -density $density "RSVG:$source" -resize "${iconSize}x${iconSize}" `
