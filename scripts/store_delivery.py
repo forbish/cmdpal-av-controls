@@ -113,7 +113,7 @@ def deliver(api, operation, details, bundle, save, stage=None):
     published = submission(api, published_id)
     receipt = dict(candidate=details, operation=operation, published=published_id, submission=pending)
     if operation == "preview":
-        sid = stage["submission"] if stage else pending
+        sid = (stage and stage["submission"]) or pending
         doc = submission(api, sid) if sid else published
         packages = [{k: p.get(k) for k in ("fileName", "version", "fileStatus")}
                     for p in published["applicationPackages"]]

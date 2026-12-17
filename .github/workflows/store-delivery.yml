@@ -31,6 +31,9 @@ on:
       stage_run_id:
         description: Successful stage run ID (required to certify, optional to inspect)
         type: string
+      reapproved_sha:
+        description: If main advanced since staging, preview first then approve the new full main SHA for certification
+        type: string
 
 permissions:
   contents: read

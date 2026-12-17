@@ -16,8 +16,6 @@ PRODUCT = "9NJTL6N31851"
 NAME = "Forbish.AudioandVideoControls"
 PUBLISHER = "CN=855966FA-6B5C-4FFD-BB1B-C05CD5D25B11"
 BUNDLE = "CmdPalAvControls-store.msixbundle"
-CHECKS = ["Test and package (x64)", "Verify published CI artifact",
-          "Analyze (actions)", "Analyze (csharp)", "Analyze (python)"]
 GATE = runpy.run_path(str(Path(__file__).with_name("release-gate.py")))
 
 
@@ -41,6 +39,18 @@ def verify_run(run, workflow, sha, inspect=False):
             and run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
             and run["status"] == "completed" and (inspect or run["conclusion"] == "success"),
             "Unexpected workflow, repository, commit or run result")
+
+
+def verify_stage_run(run, source, inspect, reapproved_sha=""):
+    # Delivery code can advance on main while a draft awaits owner approval.
+    staged = run["head_sha"]
+    require(re.fullmatch("[0-9a-f]{40}", staged), "Invalid staging revision")
+    verify_run(run, "store-delivery", staged, inspect=inspect)
+    for older, newer in ((source, staged), (staged, "HEAD")):
+        subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], check=True)
+    if not inspect and staged != os.environ["GITHUB_SHA"]:
+        require(reapproved_sha == os.environ["GITHUB_SHA"],
+                "Main advanced. Preview the original stage and explicitly approve the new main SHA.")
 
 
 def download(run_id, artifact_id, name):
@@ -99,7 +109,7 @@ def prepare(inputs):
     path = "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest"
     xml = subprocess.check_output(["git", "show", f"{sha}:{path}"])
     version = ET.fromstring(xml).find("{*}Identity").attrib["Version"]
-    GATE["require_checks"](REPO, sha, CHECKS, 15368)
+    GATE["require_checks"](REPO, sha, GATE["release_checks"](), 15368)
     digest = inputs.get("sha256", "")
     if inputs["operation"] != "preview":
         require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
@@ -125,8 +135,8 @@ def main():
     print(f"Verified {details['version']} SHA-256 {details['digest']}")
     if inputs.get("stage_run_id"):
         stage = number(inputs["stage_run_id"])
-        verify_run(github(f"actions/runs/{stage}"), "store-delivery", os.environ["GITHUB_SHA"],
-                   inspect=inputs["operation"] == "preview")
+        verify_stage_run(github(f"actions/runs/{stage}"), details["sha"], inspect=inputs["operation"] == "preview",
+                         reapproved_sha=inputs.get("reapproved_sha", ""))
         artifacts = github(f"actions/runs/{stage}/artifacts")["artifacts"]
         receipt, = [a for a in artifacts if a["name"] == "store-receipt"]
         with download(stage, str(receipt["id"]), "store-receipt") as archive:

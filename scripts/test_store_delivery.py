@@ -38,6 +38,38 @@ def bundle(arches=("x64", "arm64"), publisher=store.PUBLISHER, inner=store.NAME)
 
 
 class CandidateTests(unittest.TestCase):
+    def test_release_checks_fail_closed(self):
+        require_checks = build.GATE["require_checks"]
+        with patch.dict(require_checks.__globals__, gh_json=lambda *args: [dict(check_runs=[])]):
+            for checks in ([], build.GATE["release_checks"]()):
+                with self.assertRaises(ValueError):
+                    require_checks(build.REPO, "abc", checks, 15368)
+        for app_id, result in ((15368, "skipped"), (1, "success")):
+            check = dict(name="contractor", head_sha="abc", app=dict(id=app_id), status="completed", conclusion=result)
+            with patch.dict(require_checks.__globals__, gh_json=lambda *args: [dict(check_runs=[check])]):
+                with self.assertRaises(ValueError):
+                    require_checks(build.REPO, "abc", ["contractor"], 15368)
+
+    @patch.dict(os.environ, GITHUB_SHA="c" * 40)
+    @patch("store_candidate.subprocess.run")
+    def test_stage_on_older_main(self, git):
+        source, staged = "a" * 40, "b" * 40
+        run = dict(path=".github/workflows/store-delivery.yml", event="workflow_dispatch", head_branch="main",
+                   head_repository=dict(full_name=build.REPO), head_sha=staged, status="completed", conclusion="success")
+        build.verify_stage_run(run, source, inspect=False, reapproved_sha="c" * 40)
+        self.assertEqual([call.args[0][-2:] for call in git.call_args_list], [[source, staged], [staged, "HEAD"]])
+        build.verify_stage_run(run, source, inspect=True)
+        for missing_or_stale in ("", staged):
+            with self.assertRaises(ValueError):
+                build.verify_stage_run(run, source, inspect=False, reapproved_sha=missing_or_stale)
+        run["conclusion"] = "failure"
+        build.verify_stage_run(run, source, inspect=True)
+        with self.assertRaises(ValueError):
+            build.verify_stage_run(run, source, inspect=False)
+        git.side_effect = subprocess.CalledProcessError(1, "git")
+        with self.assertRaises(subprocess.CalledProcessError):
+            build.verify_stage_run(run, source, inspect=True)
+
     def test_identity(self):
         build.verify_bundle(bundle(), "1.1.0.0")
         for bad in (bundle(("x64",)), bundle(publisher="other"), bundle(inner="other")):
@@ -172,6 +204,7 @@ class DeliveryTests(unittest.TestCase):
         interrupted = self.receipts[-1]
         self.assertEqual(interrupted["status"], "UploadRequested")
         self.assertEqual(self.execute("preview")["submission"], "11")
+        self.assertEqual(self.execute("preview", dict(interrupted, submission=None))["inspected"], "11")
         with self.assertRaises(ValueError):
             self.execute("stage")
         with self.assertRaises(ValueError):
