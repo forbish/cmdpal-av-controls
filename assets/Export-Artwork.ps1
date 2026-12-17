@@ -13,15 +13,11 @@ function Export-Icon($path, $width, $height = $width, $iconSize = [Math]::Min($w
     if ($LASTEXITCODE) { throw "Could not render $path" }
 }
 
-Export-Icon (Join-Path $PSScriptRoot 'ExtensionIcon.png') 256
 Export-Icon (Join-Path $PSScriptRoot 'store-box-art.png') 1080
-foreach ($size in 71, 150, 300) {
-    Export-Icon (Join-Path $PSScriptRoot "store-tile-$size.png") $size
-}
+Export-Icon (Join-Path $PSScriptRoot 'store-tile-71.png') 71
 
 Export-Icon (Join-Path $packageAssets 'StoreLogo.png') 50
 Export-Icon (Join-Path $packageAssets 'StoreLogo.scale-200.png') 100
-Export-Icon (Join-Path $packageAssets 'LockScreenLogo.scale-200.png') 48
 Export-Icon (Join-Path $packageAssets 'SplashScreen.scale-200.png') 1240 600 406
 Export-Icon (Join-Path $packageAssets 'Wide310x150Logo.scale-200.png') 620 300 202
 
@@ -33,6 +29,11 @@ foreach ($scale in 100, 200, 400) {
 foreach ($size in 16, 24, 32, 48, 256) {
     Export-Icon (Join-Path $packageAssets "Square44x44Logo.targetsize-${size}_altform-unplated.png") $size
 }
+
+# Keep upload filenames convenient without rendering the same icon twice.
+Copy-Item -LiteralPath (Join-Path $packageAssets 'Square44x44Logo.targetsize-256_altform-unplated.png') -Destination (Join-Path $PSScriptRoot 'ExtensionIcon.png')
+Copy-Item -LiteralPath (Join-Path $packageAssets 'Square150x150Logo.scale-100.png') -Destination (Join-Path $PSScriptRoot 'store-tile-150.png')
+Copy-Item -LiteralPath (Join-Path $packageAssets 'Square150x150Logo.scale-200.png') -Destination (Join-Path $PSScriptRoot 'store-tile-300.png')
 
 $ui = Join-Path $PSScriptRoot 'dock-controls.png'
 # CC0 photo by Jesiane, cropped from https://commons.wikimedia.org/wiki/File:Ile_des_pins_new_caledonia.jpg
