@@ -278,7 +278,7 @@ class TransportTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gpg"), "GnuPG is required on the delivery runner")
     def test_private_receipt(self):
         with tempfile.TemporaryDirectory(dir=".") as home:
-            with patch.dict(os.environ, GNUPGHOME=home.replace("\\", "/"), STORE_RECEIPT_KEY="a" * 64):
+            with patch.dict(os.environ, GNUPGHOME=os.path.relpath(home).replace("\\", "/"), STORE_RECEIPT_KEY="a" * 64):
                 encrypted = store.crypt(b"internal")
                 self.assertEqual(store.crypt(encrypted, decrypt=True), b"internal")
                 with self.assertRaises(subprocess.CalledProcessError):
