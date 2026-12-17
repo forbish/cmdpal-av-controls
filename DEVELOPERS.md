@@ -42,6 +42,29 @@ In Partner Center, verify that the listing states the Windows 11 and PowerToys C
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
+## Deliver a Store update
+
+[Store delivery](.github/workflows/store-delivery.yml) is an optional, package-only pilot. It preserves the published listing, screenshots, pricing and unrelated packages. Plan a separate manual update for new artwork or release notes. Keep the pilot draft free of concurrent edits.
+
+### One-time setup
+
+- Protect the `store-submission` GitHub environment before adding credentials. Restrict deployments to protected `main`, require owner review and disable bypass. Review dispatch inputs before approval.
+- Link a dedicated Entra application to Partner Center. Confirm the narrowest working product permissions before considering [account-wide roles](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/overview-of-roles-and-permissions-for-account-users).
+- Set environment variables `STORE_TENANT_ID` and `STORE_CLIENT_ID`, and secrets `STORE_CLIENT_SECRET` and `STORE_RECEIPT_KEY`. Generate the latter as 32 random bytes encoded as 64 hex digits. Retain it privately to decrypt receipts. Leave `STORE_ALLOWED_OPERATION` unset for preview only.
+- Run `python -B -m unittest discover -s scripts -p "test_store*.py"` offline. GnuPG enables the receipt round-trip test. Tests use synthetic data.
+
+### Operator sequence
+
+1. Dispatch **preview** from current main with the reviewed full source SHA, Store build run ID and artifact ID. Check the verified bundle digest against the build checksum. Download the encrypted `store-receipt` artifact and run `gpg --decrypt receipt.gpg` privately. Confirm the published filename and pending state. Preview reads Partner Center without changing it.
+2. For **stage**, verify the matching release tag, enter the exact lowercase SHA-256 and published bundle filename, and enable only `stage` in `STORE_ALLOWED_OPERATION`. Approve one dispatch. Inspect the receipt for `UploadVerified` and the exact draft ID. Clear the variable after use.
+3. For **certify**, repeat those inputs with the successful stage run ID and enable only `certify` for that dispatch. The workflow checks the receipt, draft contents, upload bytes and manual hold again before [requesting certification](https://learn.microsoft.com/en-us/windows/uwp/monetize/commit-an-app-submission). Clear the variable. Check the result in Partner Center. Only the owner publishes.
+
+Complete the sequence on one main revision within the candidate's 14-day lifetime. Actions artifacts are accessible on a public repository, so receipts are encrypted. Keep a private copy before the 90-day retention expires. The pilot stops if Partner Center cannot return the uploaded bytes for verification or changes inherited fields unexpectedly.
+
+### Recovery
+
+Inspect the latest receipt and run preview with the same inputs and stage run ID to read that submission, even after an interrupted stage. If the runner died before saving the ID, preview without a stage ID and reconcile the pending submission in Partner Center. If main moved, artifacts expired or a commit response was lost, check the exact submission and publishing hold in Partner Center before any further action. Resolve conflicting drafts manually. The workflow never deletes one.
+
 ## Publish a GitHub source release
 
 After the merged commit passes Windows CI and CodeQL, create the protected

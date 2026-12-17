@@ -29,6 +29,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Exercise Store delivery offline
+        run: python -B -m unittest discover -s ../scripts -p 'test_store*.py'
       - name: Verify MSIX version and changelog
         if: github.event_name == 'pull_request'
         env:
