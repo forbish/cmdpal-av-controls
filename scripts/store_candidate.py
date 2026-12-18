@@ -1,0 +1,149 @@
+"""Bind a Store candidate to a successful protected-branch build."""
+
+import hashlib
+import io
+import json
+import os
+import re
+import runpy
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from zipfile import ZipFile
+
+REPO = "forbish/cmdpal-av-controls"
+PRODUCT = "9NJTL6N31851"
+NAME = "Forbish.AudioandVideoControls"
+PUBLISHER = "CN=855966FA-6B5C-4FFD-BB1B-C05CD5D25B11"
+BUNDLE = "CmdPalAvControls-store.msixbundle"
+GATE = runpy.run_path(str(Path(__file__).with_name("release-gate.py")))
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def number(value):
+    require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value), "Invalid ID")
+    return value
+
+
+def github(path):
+    return GATE["gh_json"](f"repos/{REPO}/{path}")
+
+
+def verify_run(run, workflow, sha, inspect=False):
+    require(run["path"] == f".github/workflows/{workflow}.yml"
+            and run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
+            and run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
+            and run["status"] == "completed" and (inspect or run["conclusion"] == "success"),
+            "Unexpected workflow, repository, commit or run result")
+
+
+def verify_stage_run(run, source, inspect, reapproved_sha=""):
+    # Delivery code can advance on main while a draft awaits owner approval.
+    staged = run["head_sha"]
+    require(re.fullmatch("[0-9a-f]{40}", staged), "Invalid staging revision")
+    verify_run(run, "store-delivery", staged, inspect=inspect)
+    for older, newer in ((source, staged), (staged, "HEAD")):
+        subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], check=True)
+    if not inspect and staged != os.environ["GITHUB_SHA"]:
+        require(reapproved_sha == os.environ["GITHUB_SHA"],
+                "Main advanced. Preview the original stage and explicitly approve the new main SHA.")
+
+
+def download(run_id, artifact_id, name):
+    path = f"actions/artifacts/{number(artifact_id)}"
+    artifact = github(path)
+    require(str(artifact["workflow_run"]["id"]) == run_id and artifact["name"] == name
+            and not artifact["expired"], "Artifact is expired or belongs to another run")
+    data = subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}/zip"])
+    require(artifact["digest"] == "sha256:" + hashlib.sha256(data).hexdigest(),
+            "Artifact archive digest mismatch")
+    return ZipFile(io.BytesIO(data))
+
+
+def manifest(archive, path):
+    require(len(set(archive.namelist())) == len(archive.namelist()), "Duplicate archive entry")
+    return ET.fromstring(archive.read(path))
+
+
+def verify_bundle(data, version):
+    expected = {"Name": NAME, "Publisher": PUBLISHER, "Version": version}
+    with ZipFile(io.BytesIO(data)) as bundle:
+        root = manifest(bundle, "AppxMetadata/AppxBundleManifest.xml")
+        require(expected.items() <= root.find("{*}Identity").attrib.items(), "Wrong bundle identity")
+        packages = root.findall("{*}Packages/{*}Package")
+        require(sorted(p.get("Architecture") for p in packages) == ["arm64", "x64"],
+                "Expected exactly ARM64 and x64")
+        for package in packages:
+            require(package.get("Type", "application") == "application"
+                    and package.get("Version") == version, "Unexpected package")
+            with ZipFile(io.BytesIO(bundle.read(package.attrib["FileName"]))) as msix:
+                identity = manifest(msix, "AppxManifest.xml").find("{*}Identity")
+                wanted = dict(expected, ProcessorArchitecture=package.attrib["Architecture"])
+                require(wanted.items() <= identity.attrib.items(), "Wrong inner package identity")
+
+
+def candidate(archive, sha, version, digest):
+    data = archive.read(BUNDLE)
+    actual = hashlib.sha256(data).hexdigest()
+    require(not digest or actual == digest, "Candidate differs from approved SHA-256")
+    record = json.loads(archive.read(BUNDLE + ".json"))
+    require(record["commit"] == sha and record["version"] == version and record["file"] == BUNDLE
+            and record["trial"] is False and record["dirty"] is False and record["sha256"] == actual
+            and archive.read(BUNDLE + ".sha256").decode().strip() == f"{actual} *{BUNDLE}",
+            "Invalid build provenance or checksum")
+    verify_bundle(data, version)
+    return data, actual
+
+
+def prepare(inputs):
+    sha = inputs["source_sha"]
+    require(re.fullmatch("[0-9a-f]{40}", sha), "Expected full source SHA")
+    run_id = number(inputs["build_run_id"])
+    artifact_id = number(inputs["artifact_id"])
+    verify_run(github(f"actions/runs/{run_id}"), "store-build", sha)
+    subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
+    path = "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest"
+    xml = subprocess.check_output(["git", "show", f"{sha}:{path}"])
+    version = ET.fromstring(xml).find("{*}Identity").attrib["Version"]
+    GATE["require_checks"](REPO, sha, GATE["release_checks"](), 15368)
+    digest = inputs.get("sha256", "")
+    if inputs["operation"] != "preview":
+        require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
+        require(re.fullmatch(r"\d+\.\d+\.\d+\.0", version), "Invalid release version")
+        tag = "v" + version[:-2]
+        ref = subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True)
+        require(ref.strip() == sha, "Release tag mismatch")
+    with download(run_id, artifact_id, "cmdpal-av-controls-store-candidate") as archive:
+        data, actual = candidate(archive, sha, version, digest)
+    return data, dict(product=PRODUCT, sha=sha, version=version, digest=actual,
+                      build=run_id, artifact=artifact_id, replace=inputs.get("replace_file", ""))
+
+
+def main():
+    inputs = json.loads(os.environ["INPUTS"])
+    require(os.environ["GITHUB_REPOSITORY"] == REPO
+            and github("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"],
+            "Dispatch the current main revision")
+    require(inputs["operation"] in ("preview", "stage", "certify"), "Unknown operation")
+    require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
+    require(inputs["operation"] != "stage" or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    data, details = prepare(inputs)
+    print(f"Verified {details['version']} SHA-256 {details['digest']}")
+    if inputs.get("stage_run_id"):
+        stage = number(inputs["stage_run_id"])
+        verify_stage_run(github(f"actions/runs/{stage}"), details["sha"], inspect=inputs["operation"] == "preview",
+                         reapproved_sha=inputs.get("reapproved_sha", ""))
+        artifacts = github(f"actions/runs/{stage}/artifacts")["artifacts"]
+        receipt, = [a for a in artifacts if a["name"] == "store-receipt"]
+        with download(stage, str(receipt["id"]), "store-receipt") as archive:
+            Path("stage.gpg").write_bytes(archive.read("receipt.gpg"))
+    Path(BUNDLE).write_bytes(data)
+    Path("candidate.json").write_text(json.dumps(details))
+
+
+if __name__ == "__main__":
+    main()

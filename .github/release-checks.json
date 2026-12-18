@@ -1,0 +1,8 @@
+[
+  "Test and package (x64)",
+  "Verify published CI artifact",
+  "Analyze (actions)",
+  "Analyze (csharp)",
+  "Analyze (python)",
+  "contractor"
+]
