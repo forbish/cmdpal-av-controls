@@ -1,5 +1,6 @@
 """Preview the English Store listing for the current MSIX without contacting Partner Center."""
 
+import argparse
 import hashlib
 import json
 import re
@@ -60,8 +61,34 @@ def valid_text(value, limit):
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
 
 
+def read_source():
+    return json.loads((ROOT / "store/listing.json").read_text(encoding="utf-8"))
+
+
+def gallery_fields():
+    source = read_source()
+    gallery = source["gallery"]
+    listing = source["listings"]["en-us"]["baseListing"]
+    fields = {}
+    for key, limit in (("title", 100), ("shortDescription", 200), ("description", 3000)):
+        if not valid_text(listing.get(key), limit):
+            raise ValueError(f"Gallery {key} must contain 1 to {limit} characters")
+        fields[key] = listing[key]
+    return {
+        "$schema": "../../../.github/schemas/extension.schema.json",
+        "id": gallery["id"],
+        **fields,
+        "author": {"name": source["publisherDisplayName"], "url": gallery["authorUrl"]},
+        "icon": "icon.png",
+        "homepage": source["website"],
+        "tags": gallery["tags"],
+        "categories": gallery["categories"],
+        "installSources": [{"type": "msstore", "id": source["productId"]}],
+    }
+
+
 def listing_fields():
-    source = json.loads((ROOT / "store/listing.json").read_text(encoding="utf-8"))
+    source = read_source()
     check_artwork(source["artwork"])
 
     manifest = ElementTree.parse(ROOT / "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest")
@@ -85,4 +112,12 @@ def listing_fields():
 
 
 if __name__ == "__main__":
-    print(json.dumps(listing_fields(), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gallery", type=Path, help="Write the Gallery extension.json instead of printing Store JSON")
+    target = parser.parse_args().gallery
+    if target is None:
+        print(json.dumps(listing_fields(), indent=2))
+    else:
+        if target.name != "extension.json":
+            parser.error("Expected an extension.json destination")
+        target.write_text(json.dumps(gallery_fields(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

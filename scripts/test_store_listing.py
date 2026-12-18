@@ -8,6 +8,22 @@ listing = runpy.run_path(str(Path(__file__).with_name("store-listing.py")))
 
 
 class StoreListingTests(unittest.TestCase):
+    def test_shared_gallery_copy(self):
+        source = listing["read_source"]()
+        gallery = listing["gallery_fields"]()
+        store = listing["listing_fields"]()
+        self.assertEqual(set(store), {"listings"})
+        for key in ("title", "description", "shortDescription"):
+            self.assertEqual(gallery[key], store["listings"]["en-us"]["baseListing"][key])
+        self.assertEqual(gallery["installSources"], [{"type": "msstore", "id": source["productId"]}])
+        self.assertNotIn("releaseNotes", gallery)
+
+    def test_gallery_summary_limit(self):
+        source = listing["read_source"]()
+        source["listings"]["en-us"]["baseListing"]["shortDescription"] = "a" * 201
+        with patch("json.loads", return_value=source), self.assertRaisesRegex(ValueError, "Gallery shortDescription"):
+            listing["gallery_fields"]()
+
     def test_invalid_feature_list(self):
         source = json.loads((listing["ROOT"] / "store/listing.json").read_text(encoding="utf-8"))
         for invalid in ("one long string", {"feature": "value"}, [None], [" "], ["x" * 201], ["x" * 200 + " "], ["x"] * 21):
