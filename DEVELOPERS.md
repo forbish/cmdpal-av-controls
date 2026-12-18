@@ -155,6 +155,6 @@ act pull_request -W .github/workflows/build.yml -j build -P windows-2025=-self-h
 
 Host mode uses the local Windows environment and checks out the project into a temporary workspace. Local `act` runs skip the artifact transfer steps. Use a GitHub-hosted run to verify the upload and download.
 
-Require **Test and package (x64)** in the GitHub rules for `main` so every merge has to pass the Windows build.
+Require **Test and package (x64)** and **contractor** from GitHub Actions on `main`. The published artifact check runs only after merge and is part of the release gate.
 
 See [Contributing](CONTRIBUTING.md) for the hardware smoke test.
