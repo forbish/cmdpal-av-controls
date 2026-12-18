@@ -147,7 +147,7 @@ For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subs
 
 GitHub Actions runs checks and builds and verifies an unsigned x64 MSIX on pull requests, pushes to `main`, and manual dispatch. Runs on `main` also upload the MSIX and SHA-256 checksum for 14 days, download them from the same run, and verify the checksum again. The development manifest uses the scaffold identity for local registration. Store candidates use the Partner Center identity.
 
-Renovate proposes NuGet, .NET 10 SDK, and GitHub Actions updates for review. The required PR build skips artifact transfer and cannot exercise the manually dispatched Store workflow.
+Renovate merges minor and patch updates for NuGet, the .NET 10 SDK and actions in the build and Contractor checks after CI passes. Major updates, runner images and Store or release workflow changes require review. Contractor owns the shared release workflows. Keep Dependabot security updates enabled until Renovate advisory coverage has been verified. The required PR build skips artifact transfer and cannot exercise the manually dispatched Store workflow.
 
 On Windows, run the pull-request job locally with [act in host runner mode](https://nektosact.com/usage/runners.html). Run this from the repository root. For the SDK setup step, set `DOTNET_INSTALL_DIR` to a writable location you intend to use.
 

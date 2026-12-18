@@ -1,13 +1,32 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "enabledManagers": ["nuget", "github-actions"],
   "addLabels": ["dependencies"],
   "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "minimumReleaseAge": "0 days",
+    "prCreation": "immediate"
+  },
   "packageRules": [
     {
-      "matchManagers": ["nuget", "github-actions"],
-      "automerge": false
+      "description": "Merge compatible .NET and NuGet updates after CI",
+      "matchManagers": ["nuget"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Keep tested CI action updates separate from manual Store and release workflows",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/build.yml", ".github/workflows/contractor-check.yml"],
+      "matchDepTypes": ["action"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "additionalBranchPrefix": "ci-",
+      "automerge": true
     },
     {
       "description": "Keep SDK updates on .NET 10 until the project changes its target framework",
