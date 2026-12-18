@@ -19,12 +19,13 @@ internal static class DeviceMonitoring
         const int cameraActivityRetryMs = 5000;
         using var queue = requests;
         using var shutter = new WindowsInterop.CameraShutterMonitor(queue, trace);
+        var signals = new ShutterSignals();
         using var notifications = new DeviceNotifications(queue);
         using var theme = new FlyoutTheme(() => queue.Signal(DeviceChange.Appearance));
         WindowsInterop.CameraActivityMonitor? cameraActivity = null;
         long nextActivityRetry = 0;
-        using var input = new WindowsInterop.EndpointSubscription(() => queue.Signal(DeviceChange.Input));
-        using var output = new WindowsInterop.EndpointSubscription(() => queue.Signal(DeviceChange.Output));
+        using var input = new AudioSubscriptions(() => queue.Signal(DeviceChange.Input));
+        using var output = new AudioSubscriptions(() => queue.Signal(DeviceChange.Output));
         var devices = new AvDeviceReader(isCameraStreaming: path => cameraActivity?.IsStreaming(path), shutter: shutter);
         AvDeviceSnapshot current = default;
         var changes = DeviceChange.All;
@@ -37,6 +38,7 @@ internal static class DeviceMonitoring
         {
             while (true)
             {
+                var confirmation = signals.Process(ref changes, Environment.TickCount64);
                 if (changes != DeviceChange.None)
                 {
                     bool resuming = (changes & DeviceChange.Resume) != 0;
@@ -60,24 +62,19 @@ internal static class DeviceMonitoring
                         }
                     }
 
-                    if ((changes & DeviceChange.ShutterEvent) != 0)
+                    if (confirmation || (changes & DeviceChange.ShutterEvent) != 0)
                     {
-                        trace?.Invoke("Camera shutter event received");
+                        trace?.Invoke(confirmation ? "Confirming shutter after a read" : "Camera shutter event received");
                     }
 
                     var previous = current;
                     try
                     {
                         bool readCamera = (changes & (DeviceChange.Camera | DeviceChange.CameraInventory | DeviceChange.ShutterFallback | DeviceChange.ShutterEvent)) != 0;
-                        if (readCamera)
-                        {
-                            shutter.IgnoreReadSignals();
-                        }
-
                         current = await devices.ReadAsync(current, changes, cancellationToken).ConfigureAwait(false);
                         if (readCamera)
                         {
-                            shutter.IgnoreReadSignals();
+                            signals.ReadCompleted(Environment.TickCount64, confirmation);
                             var colorPath = CameraDevices.PairedColorPath(current.Cameras);
                             shutter.Bind(colorPath);
                             var interval = colorPath != null ? 2000 : 1000;
@@ -98,25 +95,25 @@ internal static class DeviceMonitoring
                             var bound = current;
                             current = await devices.ReadAsync(current, rebound, cancellationToken).ConfigureAwait(false);
                             // If the default switched again during registration, follow it on the next pass.
-                            if (!string.Equals(bound.Input.EndpointId, current.Input.EndpointId, StringComparison.OrdinalIgnoreCase))
+                            if (!bound.Input.SameEndpoints(current.Input))
                             {
                                 queue.Signal(DeviceChange.Input);
                             }
 
-                            if (!string.Equals(bound.Output.EndpointId, current.Output.EndpointId, StringComparison.OrdinalIgnoreCase))
+                            if (!bound.Output.SameEndpoints(current.Output))
                             {
                                 queue.Signal(DeviceChange.Output);
                             }
                         }
 
                         DeviceChange RebindAudio(DeviceChange audio, DeviceChange inventory,
-                            WindowsInterop.EndpointSubscription subscription, AudioReading before, AudioReading after) =>
+                            AudioSubscriptions subscriptions, AudioSnapshot before, AudioSnapshot after) =>
                             (changes & (audio | inventory)) != 0 &&
-                            subscription.Bind(after.EndpointId, resuming ||
-                                ((rechecked & audio) != 0 && NeedsAudioRebind(before, after)))
+                            subscriptions.Bind(before, after, resuming, (rechecked & audio) != 0)
                                 ? audio : DeviceChange.None;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    // A device operation may be cancelled independently during hot unplug.
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested || ex is not OperationCanceledException)
                     {
                         Debug.WriteLine(ex);
                         changes = DeviceChange.All;
@@ -131,10 +128,12 @@ internal static class DeviceMonitoring
                 bool fastFallback = CameraDevices.PairedColorPath(current.Cameras) != null &&
                     (devices.ShutterSettling || !shutter.IsListening);
                 long nextCamera = fastFallback ? Math.Min(nextShutterPoll, nextCameraHealth) : nextCameraHealth;
-                nextCamera = Math.Min(nextCamera, devices.NextCameraRetry);
-                int timeout = (int)Math.Clamp(Math.Min(nextCamera, nextAudioRecheck) - Environment.TickCount64, 0, cameraHealthPollMs);
+                nextCamera = Math.Min(nextCamera, Math.Min(devices.NextCameraRetry, signals.ConfirmationAt));
+                long nextAudio = Math.Min(devices.NextAudioRetry, nextAudioRecheck);
+                int timeout = (int)Math.Clamp(Math.Min(nextCamera, nextAudio) - Environment.TickCount64, 0, cameraHealthPollMs);
                 changes = await queue.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
                 long now = Environment.TickCount64;
+                changes |= devices.AudioRetries(now);
                 long elapsedAsleep = WindowsInterop.SleepTimeMilliseconds();
                 if (elapsedAsleep - sleepTime > 1000)
                 {
@@ -184,6 +183,65 @@ internal static class DeviceMonitoring
         finally
         {
             cameraActivity?.Dispose();
+        }
+    }
+
+    // The refresh loop owns all timing. Drivers can echo a shutter notification on every read.
+    internal sealed class ShutterSignals
+    {
+        private long _quietUntil;
+        private bool _confirming;
+        internal long ConfirmationAt { get; private set; } = long.MaxValue;
+
+        internal bool Process(ref DeviceChange changes, long now)
+        {
+            if ((changes & DeviceChange.ShutterEvent) != 0 && now < _quietUntil)
+            {
+                changes &= ~DeviceChange.ShutterEvent;
+                if (!_confirming)
+                {
+                    ConfirmationAt = _quietUntil;
+                }
+            }
+
+            if (now < ConfirmationAt || (changes & DeviceChange.ShutterEvent) != 0)
+            {
+                return false;
+            }
+
+            changes |= DeviceChange.Camera;
+            return true;
+        }
+
+        internal void ReadCompleted(long now, bool confirmation)
+        {
+            _quietUntil = now + 100;
+            _confirming = confirmation;
+            ConfirmationAt = long.MaxValue;
+        }
+    }
+
+    private sealed class AudioSubscriptions(Action signal) : IDisposable
+    {
+        private readonly WindowsInterop.EndpointSubscription _primary = new(signal);
+        private readonly WindowsInterop.EndpointSubscription _communications = new(signal);
+
+        internal bool NeedsRetry => _primary.NeedsRetry || _communications.NeedsRetry;
+
+        internal bool Bind(AudioSnapshot before, AudioSnapshot after, bool resume, bool recheck)
+        {
+            // Both bindings must run, including when the roles reunite.
+            return BindRole(_primary, before.Default, after.Default) |
+                BindRole(_communications, before.Communications.GetValueOrDefault(), after.Communications.GetValueOrDefault());
+
+            bool BindRole(WindowsInterop.EndpointSubscription subscription, AudioReading old, AudioReading current) =>
+                subscription.Bind(current.EndpointId, resume || (recheck && NeedsAudioRebind(old, current)));
+        }
+
+        public void Dispose()
+        {
+            _primary.Dispose();
+            _communications.Dispose();
         }
     }
 

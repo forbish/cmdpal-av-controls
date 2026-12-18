@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.1.0]
+
+- Choose a separate microphone or speaker for calls, or set one device for both roles.
+- Adjust volume and mute separately for calls and other audio when the devices differ.
+- Follow the communications microphone's mute state and volume on the Dock while the speaker pin tracks the default output.
+- Open Volume Mixer with Ctrl+Enter from either audio device list.
+
 ## [1.0.0]
 
 - Centred the extension icon and refreshed the Microsoft Store and GitHub artwork.

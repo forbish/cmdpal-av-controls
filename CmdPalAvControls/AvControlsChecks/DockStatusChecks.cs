@@ -24,7 +24,7 @@ internal static partial class Checks
             (DeviceState.Unknown, null, "SpeakerUnknown"),
         })
         {
-            provider.Apply(sample with { Output = sample.Output with { State = state, Percent = percent } });
+            provider.Apply(sample with { Output = sample.Output with { Default = sample.Output.Default with { State = state, Percent = percent } } });
             var icon = speakerPin.GetItems()[0].Icon;
             Check(icon?.Light.Icon.Contains(asset + ".Light.svg") == true &&
                 icon.Dark.Icon.Contains(asset + ".Dark.svg"), $"Speaker icon for {state} at {percent}%");

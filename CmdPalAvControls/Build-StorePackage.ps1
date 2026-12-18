@@ -21,6 +21,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not verify the candidate source checkout
 if (!$Trial) {
     if ($workingChanges) { throw 'A submission candidate requires a clean checkout.' }
     & (Join-Path $root 'scripts/check-msix-release.ps1') -Manifest 'CmdPalAvControls/CmdPalAvControls/Package.appxmanifest'
+    $listing = python (Join-Path $root 'scripts/store-listing.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid Store listing.' }
 }
 $project = Join-Path $PSScriptRoot 'CmdPalAvControls'
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $project 'Package.appxmanifest') -Raw
@@ -115,6 +117,9 @@ try {
         $archive.Dispose()
     }
 
+    if (!$Trial) {
+        $listing | Set-Content -LiteralPath "$bundle.listing.json" -Encoding utf8
+    }
     $bundleHash = (Get-FileHash -LiteralPath $bundle).Hash.ToLowerInvariant()
     "$bundleHash *$([IO.Path]::GetFileName($bundle))" | Set-Content -LiteralPath "$bundle.sha256" -Encoding ascii
     [ordered]@{

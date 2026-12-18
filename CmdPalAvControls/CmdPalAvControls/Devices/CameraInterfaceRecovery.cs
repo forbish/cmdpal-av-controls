@@ -11,7 +11,9 @@ internal sealed class CameraInterfaceRecovery
     private long _nextRetry;
     private int _retryDelay;
 
-    internal long NextRetry => _pending.Count == 0 ? long.MaxValue : _nextRetry;
+    internal bool Pending => _pending.Count != 0;
+
+    internal long NextRetry => Pending ? _nextRetry : long.MaxValue;
 
     internal bool FastRetryPending => _retryDelay < SlowRetryMs;
 
@@ -26,7 +28,6 @@ internal sealed class CameraInterfaceRecovery
                 _nextRetry = now + _retryDelay;
             }
         }
-
     }
 
     internal bool TakeRetry(long now)

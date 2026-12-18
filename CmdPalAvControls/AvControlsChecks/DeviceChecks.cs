@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using CmdPalAvControls;
+using Windows.Media.Devices;
 
 internal static partial class Checks
 {
@@ -17,6 +18,25 @@ internal static partial class Checks
             events.Signal(DeviceChange.Output);
             Check(await events.WaitAsync(0, default) == DeviceChange.Output, "The queue rearms after consuming a batch");
         }
+
+        var signals = new DeviceMonitoring.ShutterSignals();
+        var changes = DeviceChange.ShutterEvent;
+        Check(!signals.Process(ref changes, 1) && changes == DeviceChange.ShutterEvent, "Idle shutter events read immediately");
+        signals.ReadCompleted(5, false);
+        changes = DeviceChange.ShutterEvent | DeviceChange.Input;
+        Check(!signals.Process(ref changes, 10) && changes == DeviceChange.Input && signals.ConfirmationAt == 105,
+            "An overlapping shutter event schedules confirmation without delaying audio");
+        changes = DeviceChange.ShutterEvent;
+        Check(!signals.Process(ref changes, 95) && changes == DeviceChange.None && signals.ConfirmationAt == 105,
+            "Burst notifications share one deadline");
+        changes = DeviceChange.Camera;
+        Check(signals.Process(ref changes, 105), "A confirmation runs at the end of the quiet window");
+        signals.ReadCompleted(110, true);
+        changes = DeviceChange.ShutterEvent;
+        Check(!signals.Process(ref changes, 120) && changes == DeviceChange.None && signals.ConfirmationAt == long.MaxValue,
+            "The confirmation's own echo cannot create a read loop");
+        changes = DeviceChange.ShutterEvent;
+        Check(!signals.Process(ref changes, 210) && changes == DeviceChange.ShutterEvent, "The next independent signal is immediate");
 
         var inventory = new DeviceInventory();
         Check(await inventory.ReadAsync(() => throw new InvalidOperationException("Enumeration failed"), force: true) == null,
@@ -38,8 +58,8 @@ internal static partial class Checks
         _ = new CmdPalAvControlsPage("open-check", "Open check", () => pageOpens++).GetContent();
         Check(pageOpens == 1, "Opening the flyout can schedule an immediate state refresh");
 
-        var existing = new AvDeviceSnapshot(new AudioReading(DeviceState.Blocked, "Existing input"),
-            Output: new AudioReading(DeviceState.Clear, "Existing output"), CameraInventoryIncomplete: true);
+        var existing = new AvDeviceSnapshot(new(new(DeviceState.Blocked, "Existing input")),
+            Output: new(new(DeviceState.Clear, "Existing output")), CameraInventoryIncomplete: true);
         Check(await new AvDeviceReader().ReadAsync(existing, DeviceChange.None, default) == existing &&
             await new AvDeviceReader().ReadAsync(existing, DeviceChange.CameraActivity, default) == existing,
             "An activity refresh does not discard any device readings");
@@ -65,7 +85,15 @@ internal static partial class Checks
             "The shared refresh loop can schedule each fast camera retry independently");
         Check(!recovery.FastRetryPending && recovery.NextRetry == 2500 &&
             !recovery.TakeRetry(2499) && recovery.TakeRetry(2500), "A missing camera keeps retrying at a slower cadence");
+        CameraEntry remaining = new("Other", "Other", DeviceState.Blocked, false);
+        DockStatus.CameraDisplayState DuringRecovery(CameraEntry other) =>
+            DockStatus.HighestCameraState(new(Cameras: [other], CameraInventoryIncomplete: recovery.Pending));
+        Check(DuringRecovery(remaining) == DockStatus.CameraDisplayState.Unknown &&
+            DuringRecovery(remaining with { IsDisabled = true }) == DockStatus.CameraDisplayState.Unknown &&
+            DuringRecovery(remaining with { State = DeviceState.Clear, Streaming = true }) == DockStatus.CameraDisplayState.Active,
+            "Another inactive camera cannot hide recovery, but a live stream still takes priority");
         recovery.ConfirmReady(_ => true);
+        Check(DuringRecovery(remaining) == DockStatus.CameraDisplayState.Off, "Recovery restores the known status");
         Check(recovery.NextRetry == long.MaxValue, "Camera retries stop when the interface is ready");
         recovery.Track(["Camera"], _ => true, 6000);
         recovery.Track([], _ => false, 6500);
@@ -106,8 +134,85 @@ internal static partial class Checks
 
         const WindowsInterop.EndpointRole multimedia = WindowsInterop.EndpointRole.Multimedia;
         const WindowsInterop.EndpointRole communicationsRole = WindowsInterop.EndpointRole.Communications;
+        foreach (var missing in new[] { multimedia, communicationsRole })
+        {
+            int attempts = 0;
+            var failed = AudioRoleSelection.Select("New", role => role == missing ? null : "Old",
+                (_, _) => ++attempts > 0);
+            Check(failed == AudioSelectionResult.Failed && attempts == 0, "No writes after an unreadable initial role");
+        }
+
+        int reads = 0;
+        Check(AudioRoleSelection.Select("New", _ => ++reads == 1 ? "Old" : null,
+            (_, _) => true, communicationsOnly: true) == AudioSelectionResult.Partial,
+            "An unverified rollback is reported as partial");
+        string unassigned = string.Empty;
+        Check(AudioRoleSelection.Select("New", _ => unassigned, (id, _) => (unassigned = id) == id,
+            communicationsOnly: true) == AudioSelectionResult.Selected, "A known empty role can be assigned");
+
+        var calls = mutedEndpoint with { InterfaceId = "Calls" };
+        var ordinary = calls with { InterfaceId = "Array", EndpointId = "Primary" };
+        var activeCalls = calls with { State = DeviceState.Clear };
+        var splitInput = new AudioSnapshot(ordinary, Communications: calls);
+        var scanning = new AudioDevices(true);
+        var priorInventory = splitInput with { Devices = [new("Other", "Other", false)] };
+        var defaultsOnly = splitInput with { Communications = activeCalls };
+        Check(scanning.CompleteRead(priorInventory, defaultsOnly, false, "Array", 0) ==
+            (priorInventory with { Communications = activeCalls }) && scanning.NextRetry == 250,
+            "A failed inventory scan retains other devices while updating the communications mic");
+        var missingLevels = calls with { State = DeviceState.Unknown, Percent = null };
+        Check(scanning.CompleteRead(priorInventory, priorInventory with { Communications = missingLevels }, true, "Array", 250) ==
+            priorInventory && scanning.NextRetry == 1250, "An endpoint ID alone does not prove audio is readable");
+        Check(scanning.CompleteRead(priorInventory, defaultsOnly, true, "Array", 300) == defaultsOnly &&
+            scanning.NextRetry == long.MaxValue, "A successful rescan accepts removals and cancels retries");
+        var recovering = new AudioDevices(true);
+        Check(recovering.OnReadFailure(splitInput, 0, new(default, Communications: activeCalls)) ==
+            splitInput with { Communications = activeCalls }, "A failed ordinary lookup must not mask an F9 change");
+        Check(recovering.OnReadFailure(splitInput, 20, new(ordinary with { Percent = 22 })) ==
+            splitInput with { Default = ordinary with { Percent = 22 } }, "An unreadable communications role must not freeze ordinary volume");
+        Check(recovering.OnReadFailure(new(ordinary), 30, new(default, Communications: ordinary with { Percent = 33 }))
+            is { Default.Percent: 33, Communications: null }, "A shared endpoint can refresh through either role without duplicating controls");
+
+        var microphone = new AudioDevices(true);
+        var prior = new AudioSnapshot(new(DeviceState.Clear, "Array"), Communications: mutedEndpoint);
+        Check(microphone.OnReadFailure(prior, 0) == prior && microphone.NextRetry == 250 &&
+            microphone.OnReadFailure(prior, 50) == prior && microphone.NextRetry == 250 &&
+            microphone.OnReadFailure(prior, 250) == prior && microphone.NextRetry == 1250 &&
+            microphone.OnReadFailure(prior, 1250) == default && microphone.NextRetry == long.MaxValue,
+            "Transient errors preserve the communications mic, then expire to unknown after two retries");
+
+        var partial = prior with { Communications = new AudioReading() };
+        Check(microphone.OnReadFailure(prior, 1500, partial) == partial,
+            "A persistent communications failure keeps the ordinary device available without using it for the mic pin");
+
+        string communications = "Old communications";
+        var split = AudioRoleSelection.Select("Headset",
+            role => role == communicationsRole ? communications : throw new InvalidOperationException("Read unrelated role"),
+            (device, role) => role == communicationsRole && (communications = device) == device, communicationsOnly: true);
+        Check(split == AudioSelectionResult.Selected && communications == "Headset",
+            "Choosing the communications device touches only that role");
+        var rollback = AudioRoleSelection.Select("New", _ => communications,
+            (device, role) =>
+            {
+                Check(role == communicationsRole, "Communications rollback never writes multimedia");
+                communications = device;
+                return device != "New";
+            }, communicationsOnly: true);
+        Check(rollback == AudioSelectionResult.Failed && communications == "Headset",
+            "A failed communications write that took effect is rolled back");
+
+        foreach (var role in new[] { AudioDeviceRole.Default, AudioDeviceRole.Communications })
+        {
+            var target = new AudioReading(DeviceState.Clear, "Test", role.ToString(), "Endpoint", 50);
+            var writes = 0;
+            bool WriteEndpoint(string endpoint) => ++writes == 1 && endpoint == "Endpoint";
+            Check(AudioDevices.TryChangeAudio(target, role, current => current.ToString(), WriteEndpoint) &&
+                !AudioDevices.TryChangeAudio(target, role, _ => "Replacement", WriteEndpoint) && writes == 1,
+                $"Only the current {role} endpoint accepts a volume or mute write");
+        }
+
         string communicationsAfterFailure = "Old communications";
-        var failedSelection = AudioDevices.SelectAudioRoles("Selected device",
+        var failedSelection = AudioRoleSelection.Select("Selected device",
             role => role == multimedia ? "Old default" : communicationsAfterFailure,
             (device, role) =>
             {
@@ -117,6 +222,19 @@ internal static partial class Checks
             });
         Check(failedSelection == AudioSelectionResult.Failed && communicationsAfterFailure == "Selected device",
             "Rollback leaves a communications role alone when its write was never attempted");
+
+        var primaryId = "Original";
+        var callsId = "Original calls";
+        var interrupted = AudioRoleSelection.Select("Target", role => role == multimedia ? primaryId : callsId,
+            (device, role) =>
+            {
+                Check(role == multimedia, "A concurrent communications change must not be overwritten");
+                primaryId = device;
+                callsId = "New headset";
+                return true;
+            });
+        Check(interrupted == AudioSelectionResult.Failed && primaryId == "Original" && callsId == "New headset",
+            "An intervening headset change rolls back only our multimedia write");
 
         foreach (var mode in new[] { "success", "failure", "exception", "failed rollback", "reselect" })
         {
@@ -150,7 +268,7 @@ internal static partial class Checks
                 return true;
             }
 
-            var result = AudioDevices.SelectAudioRoles(selected, role => defaults[role], Write);
+            var result = AudioRoleSelection.Select(selected, role => defaults[role], Write);
             var expected = mode switch
             {
                 "success" or "reselect" => AudioSelectionResult.Selected,

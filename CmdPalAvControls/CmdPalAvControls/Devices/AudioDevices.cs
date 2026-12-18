@@ -8,31 +8,121 @@ using static CmdPalAvControls.DeviceInventory;
 
 namespace CmdPalAvControls;
 
-internal sealed class AudioDevices
+internal sealed class AudioDevices(bool input)
 {
     private static readonly Lock AudioChangeLock = new();
-    private readonly DeviceInventory _capture = new();
-    private readonly DeviceInventory _render = new();
+    private readonly DeviceInventory _inventory = new();
+    private int _retryCount;
+    internal long NextRetry { get; private set; } = long.MaxValue;
 
-    internal async Task<(AudioReading Selected, AudioDeviceEntry[] Devices)>
-        ReadAsync(bool input, bool refreshInventory, CancellationToken cancellationToken)
+    internal async Task<AudioSnapshot> ReadAsync(AudioSnapshot previous, bool refreshInventory, CancellationToken cancellationToken)
     {
         try
         {
-            var selectedId = DefaultAudioId(input);
-            var devices = await (input ? _capture : _render).ReadAsync(
+            var devices = await _inventory.ReadAsync(
                 () => FindAudioDevicesAsync(input, cancellationToken), refreshInventory).ConfigureAwait(false);
-            var selected = ReadAudioAsync(selectedId, includeVolume: true, cancellationToken,
+            var selectedId = DefaultAudioId(input);
+            var communicationsId = DefaultAudioId(input, AudioDeviceRole.Communications);
+            var selected = ReadAudioAsync(selectedId, cancellationToken,
                 SingleMatch(devices, device => SameId(device.Id, selectedId)));
             var entries = devices?.Where(device => device.IsEnabled)
-                .Select(device => new AudioDeviceEntry(device.Name, device.Id, SameId(device.Id, selectedId)))
+                .Select(device => new AudioDeviceEntry(device.Name, device.Id, SameId(device.Id, selectedId), SameId(device.Id, communicationsId)))
                 .OrderBy(device => device.InterfaceId, StringComparer.OrdinalIgnoreCase)
                 .ToArray() ?? [];
-            return (await selected.ConfigureAwait(false), entries);
+            bool shared = selectedId != null && SameId(selectedId, communicationsId);
+            AudioReading? communications = !string.IsNullOrEmpty(communicationsId) && !shared
+                ? await ReadAudioAsync(communicationsId, cancellationToken,
+                    SingleMatch(devices, device => SameId(device.Id, communicationsId))).ConfigureAwait(false) : null;
+            var primary = await selected.ConfigureAwait(false);
+            // A failed lookup must not redirect the mic pin to the ordinary input.
+            if (communicationsId == null)
+            {
+                communications = new AudioReading();
+            }
+
+            var snapshot = CreateSnapshot(primary, entries, communications, shared);
+            return CompleteRead(previous, snapshot, devices != null, selectedId, Environment.TickCount64);
         }
         catch (Exception ex) when (IsDeviceError(ex))
         {
-            return (default, []);
+            return OnReadFailure(previous, Environment.TickCount64);
+        }
+    }
+
+    internal AudioSnapshot CompleteRead(AudioSnapshot previous, AudioSnapshot snapshot,
+        bool inventoryAvailable, string? selectedId, long now)
+    {
+        // Windows can still resolve both defaults when enumeration failed.
+        if (!inventoryAvailable || selectedId == null || (selectedId.Length > 0 && !snapshot.Default.IsReadable) ||
+            snapshot.Communications is { IsReadable: false })
+        {
+            return OnReadFailure(previous, now, snapshot);
+        }
+
+        _retryCount = 0;
+        NextRetry = long.MaxValue;
+        return snapshot;
+    }
+
+    internal AudioSnapshot OnReadFailure(AudioSnapshot previous, long now, AudioSnapshot partial = default)
+    {
+        // Unrelated callbacks must neither consume nor postpone a scheduled retry.
+        if (NextRetry == long.MaxValue || now >= NextRetry)
+        {
+            NextRetry = _retryCount switch
+            {
+                0 => now + 250,
+                1 => now + 1000,
+                _ => long.MaxValue,
+            };
+            _retryCount = Math.Min(_retryCount + 1, 2);
+        }
+
+        if (NextRetry == long.MaxValue || previous == default)
+        {
+            return partial;
+        }
+
+        // Keep the confirmed role mapping, but accept fresh readings for its endpoints.
+        return previous with
+        {
+            Default = Refresh(previous.Default),
+            Communications = previous.Communications is { } calls ? Refresh(calls) : null,
+        };
+
+        AudioReading Refresh(AudioReading last)
+        {
+            if (Usable(partial.Default))
+            {
+                return partial.Default;
+            }
+
+            return partial.Communications is { } other && Usable(other) ? other : last;
+
+            bool Usable(AudioReading candidate) =>
+                candidate.IsReadable && candidate.IsCurrent(last.InterfaceId);
+        }
+    }
+
+    internal static AudioSnapshot CreateSnapshot(AudioReading selected, AudioDeviceEntry[] entries,
+        AudioReading? communications, bool shared)
+    {
+        // A role can resolve by ID before enumeration catches up after a device change.
+        Include(selected, true, shared);
+        if (communications is { } other)
+        {
+            Include(other, false, true);
+        }
+
+        return new(selected, entries, communications);
+
+        void Include(AudioReading reading, bool primary, bool comms)
+        {
+            if (reading is { InterfaceId: { } id, Name: { } name } &&
+                !Array.Exists(entries, entry => SameId(entry.InterfaceId, id)))
+            {
+                entries = [.. entries, new(name, id, primary, comms)];
+            }
         }
     }
 
@@ -44,13 +134,13 @@ internal sealed class AudioDevices
             .AsTask(cancellationToken).ConfigureAwait(false);
     }
 
-    internal static bool TrySetMute(bool input, AudioReading device, bool mute) =>
-        device.CanMute && TryChangeAudio(input, device, endpoint => WindowsInterop.SetMute(endpoint, mute));
+    internal static bool TrySetMute(bool input, AudioReading device, bool mute, AudioDeviceRole role) =>
+        device.CanMute && TryChangeAudio(device, role, r => DefaultAudioId(input, r), endpoint => WindowsInterop.SetMute(endpoint, mute));
 
-    internal static bool TryStepVolume(bool input, AudioReading device, int points) =>
-        device.CanSetVolume && TryChangeAudio(input, device, endpoint => WindowsInterop.StepVolume(endpoint, points));
+    internal static bool TryStepVolume(bool input, AudioReading device, int points, AudioDeviceRole role) =>
+        device.CanSetVolume && TryChangeAudio(device, role, r => DefaultAudioId(input, r), endpoint => WindowsInterop.StepVolume(endpoint, points));
 
-    internal static AudioSelectionResult TrySelectAudio(bool input, string id)
+    internal static AudioSelectionResult TrySelectAudio(bool input, string id, bool communicationsOnly = false)
     {
         try
         {
@@ -64,11 +154,11 @@ internal sealed class AudioDevices
 
             lock (AudioChangeLock)
             {
-                return SelectAudioRoles(id,
+                return AudioRoleSelection.Select(id,
                     role => DefaultAudioId(input, role == WindowsInterop.EndpointRole.Communications
                         ? AudioDeviceRole.Communications : AudioDeviceRole.Default),
                     (deviceId, role) => (SameId(deviceId, id) ? target : ResolveEndpoint(deviceId)) is { } endpoint &&
-                        WindowsInterop.SetDefaultAudio(endpoint, role));
+                        WindowsInterop.SetDefaultAudio(endpoint, role), communicationsOnly);
             }
         }
         catch (Exception ex) when (IsDeviceError(ex))
@@ -77,61 +167,15 @@ internal sealed class AudioDevices
         }
     }
 
-    internal static AudioSelectionResult SelectAudioRoles(string id,
-        Func<WindowsInterop.EndpointRole, string?> read, Func<string, WindowsInterop.EndpointRole, bool> write)
-    {
-        const WindowsInterop.EndpointRole multimedia = WindowsInterop.EndpointRole.Multimedia;
-        const WindowsInterop.EndpointRole communications = WindowsInterop.EndpointRole.Communications;
-        var oldDefault = read(multimedia);
-        var oldCommunications = read(communications);
-        bool attemptedDefault = !SameId(id, oldDefault);
-        bool defaultReady = !attemptedDefault || TryWrite(id, multimedia);
-        bool attemptCommunications = defaultReady && !SameId(id, oldCommunications);
-
-        if (defaultReady && (!attemptCommunications || TryWrite(id, communications)) &&
-            SameId(id, read(multimedia)) && SameId(id, read(communications)))
-        {
-            return AudioSelectionResult.Selected;
-        }
-
-        bool restoredCommunications = !attemptCommunications || Restore(oldCommunications, communications);
-        bool restoredDefault = !attemptedDefault || Restore(oldDefault, multimedia);
-        return restoredCommunications && restoredDefault ? AudioSelectionResult.Failed : AudioSelectionResult.Partial;
-
-        bool Restore(string? original, WindowsInterop.EndpointRole role)
-        {
-            var current = read(role);
-            // Avoid overwriting another app's intervening selection.
-            if (original != null && SameId(id, current))
-            {
-                _ = TryWrite(original, role);
-                current = read(role);
-            }
-
-            return string.Equals(original, current, StringComparison.OrdinalIgnoreCase);
-        }
-
-        bool TryWrite(string device, WindowsInterop.EndpointRole role)
-        {
-            try
-            {
-                return write(device, role);
-            }
-            catch (Exception ex) when (IsDeviceError(ex))
-            {
-                return false;
-            }
-        }
-    }
-
-    private static bool TryChangeAudio(bool input, AudioReading device, Func<string, bool> change)
+    internal static bool TryChangeAudio(AudioReading device, AudioDeviceRole role,
+        Func<AudioDeviceRole, string?> resolve, Func<string, bool> change)
     {
         try
         {
             // Keep the default check and endpoint write together with other flyout actions.
             lock (AudioChangeLock)
             {
-                return device.EndpointId is { } endpoint && device.IsCurrent(DefaultAudioId(input)) &&
+                return device.EndpointId is { } endpoint && device.IsCurrent(resolve(role)) &&
                     change(endpoint);
             }
         }
@@ -141,7 +185,7 @@ internal sealed class AudioDevices
         }
     }
 
-    internal static string? DefaultAudioId(bool input, AudioDeviceRole role = AudioDeviceRole.Default)
+    private static string? DefaultAudioId(bool input, AudioDeviceRole role = AudioDeviceRole.Default)
     {
         try
         {
@@ -153,7 +197,7 @@ internal sealed class AudioDevices
         }
     }
 
-    internal static async Task<AudioReading> ReadAudioAsync(string? id, bool includeVolume,
+    internal static async Task<AudioReading> ReadAudioAsync(string? id,
         CancellationToken cancellationToken, DeviceInformation? device = null)
     {
         if (string.IsNullOrEmpty(id))
@@ -176,7 +220,7 @@ internal sealed class AudioDevices
                 return default;
             }
 
-            var audio = endpointId == null ? default : WindowsInterop.ReadAudio(endpointId, includeVolume);
+            var audio = endpointId == null ? default : WindowsInterop.ReadAudio(endpointId);
             return new(AvDeviceSnapshot.FromFlag(audio.Muted), device.Name, id, endpointId, audio.Percent);
         }
         catch (Exception ex) when (IsDeviceError(ex))

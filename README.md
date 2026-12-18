@@ -7,15 +7,15 @@
 
 This extension adds separate speaker, microphone, and webcam controls to the Dock. It requires Microsoft PowerToys with Command Palette and its Dock enabled.
 
-![Dock pins showing speaker volume at 40%, microphone volume at 50%, and the camera off](assets/dock-controls.png)
+![Dock pins showing muted speaker and microphone at 50%, and the camera off](assets/dock-controls.png)
 
 ## Controls
 
 ### Speaker and Microphone
 
-Shows the current default device's volume and mute state. Open it for controls to adjust volume, mute, or switch output/input device.
+The Speaker pin shows the default output's volume and mute state. The Microphone pin shows the same information for the default communications input. Select a device in the flyout to assign it both Windows defaults or just the communications role. The selected radio marks the default device. When the defaults are split, each device shows its role and has separate volume and mute controls.
 
-![Microphone flyout showing volume and mute controls, the selected input, and per-device Settings buttons](assets/microphone-flyout.png)
+![Microphone flyout with separate controls for the default and communications inputs](assets/microphone-flyout.png)
 
 ### Camera
 
@@ -25,6 +25,6 @@ Shows the highest reported state across available webcams. Open it to see each c
 
 On Windows 11, [install from the Microsoft Store](https://apps.microsoft.com/detail/9NJTL6N31851), then pin **Speaker**, **Microphone**, or **Camera** individually in Dock edit mode. For an icon-only pin, right-click it in edit mode and turn off **Show Titles**.
 
-Each device row has a Settings cog. A slash indicates audio mute or that all listed cameras are blocked or disabled. A question mark indicates an unavailable reading.
+Each device row has a **Properties** cog. A slash indicates audio mute or that all listed cameras are blocked or disabled. A question mark indicates an unavailable reading.
 
 [Developer guide](DEVELOPERS.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

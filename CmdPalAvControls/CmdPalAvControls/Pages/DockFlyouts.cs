@@ -5,8 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using Microsoft.CommandPalette.Extensions;
-using Microsoft.CommandPalette.Extensions.Toolkit;
 using static CmdPalAvControls.CmdPalAvControlsPage;
 using static CmdPalAvControls.DockStatus;
 
@@ -14,10 +12,9 @@ namespace CmdPalAvControls;
 
 internal static class DockFlyouts
 {
-    private const int VolumeStep = 2;
-    private const string IconButtonWidth = "36px";
-    private const string DeviceRowHeight = "40px";
-    private const string TwoLineDeviceRowHeight = "48px";
+    internal const string IconButtonWidth = "36px";
+    private const string DeviceRowHeight = "64px";
+    private const string RoleChoiceHeight = "40px";
 
     private static readonly StringComparer DeviceNameOrder = StringComparer.Create(
         CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
@@ -41,120 +38,20 @@ internal static class DockFlyouts
         page.SetCard(body);
     }
 
-    internal static void UpdateAudioPage(CmdPalAvControlsPage page, AudioReading reading,
-        AudioDeviceEntry[]? devices, AudioDeviceRows deviceRows, bool input, bool dark)
-    {
-        Dictionary<string, Func<ICommandResult>> actions = [];
-        List<object> controls =
-        [
-            Column("66px",
-            [
-                new { type = "TextBlock", text = reading.Percent is int volume ? $"{volume}%" : "—",
-                    size = "ExtraLarge", weight = "Bolder" },
-            ], IconButtonWidth),
-        ];
-        if (reading.CanSetVolume)
-        {
-            AddVolumeControl(VolumeStep, "Volume up", "FlyoutAdd");
-            AddVolumeControl(-VolumeStep, "Volume down", "FlyoutSubtract");
-        }
-
-        if (reading.CanMute)
-        {
-            var mute = reading.State == DeviceState.Clear;
-            var id = $"mute:{reading.State}:{reading.InterfaceId}";
-            actions.Add(id, () => ApplyAudioAction(AudioDevices.TrySetMute(input, reading, mute),
-                "The selected device changed or its mute state could not be set."));
-            var asset = input ? "MicBlocked" : SpeakerAsset(reading with { State = DeviceState.Blocked });
-            var label = mute ? "Mute" : "Unmute";
-            AddToolbarButton("Flyout" + asset, label, id, pressed: !mute);
-        }
-
-        List<object> body =
-        [
-            new
-            {
-                type = "Container",
-                items = new object[]
-                {
-                    Heading("Volume", "none"),
-                    new { type = "ColumnSet", spacing = "Small", columns = controls },
-                    Heading("Device", "Default"),
-                },
-            },
-        ];
-        foreach (var (device, deviceName, deviceType) in deviceRows.Get(devices, reading))
-        {
-            var id = "audio:" + device.InterfaceId;
-            bool canSelect = !string.IsNullOrEmpty(device.InterfaceId);
-            if (canSelect)
-            {
-                actions.Add(id, () =>
-                {
-                    var result = AudioDevices.TrySelectAudio(input, device.InterfaceId);
-                    return ApplyAudioAction(result == AudioSelectionResult.Selected, result == AudioSelectionResult.Partial
-                        ? "Only part of the selection could be applied. Check your defaults in Windows Sound settings."
-                        : "Could not select the device. Open Windows Sound settings to try again.");
-                });
-            }
-
-            var url = canSelect ? "ms-settings:sound-properties?interfaceId=" + Uri.EscapeDataString(device.InterfaceId)
-                : "ms-settings:sound";
-            body.Add(DeviceRow(deviceType ?? deviceName, deviceType == null ? null : deviceName,
-                IconImage(device.IsDefault ? "FlyoutSelected" : "FlyoutUnselected", dark,
-                    device.IsDefault ? "Selected" : "Available"), url, dark,
-                canSelect ? Submit(id, $"Select {device.Name}") : null));
-        }
-
-        page.SetCard(body, actions);
-
-        ICommandResult ApplyAudioAction(bool succeeded, string failureMessage)
-        {
-            page.RequestRefresh();
-            return succeeded ? CommandResult.KeepOpen() : CommandResult.ShowToast(failureMessage);
-        }
-
-        void AddVolumeControl(int points, string label, string asset)
-        {
-            var id = $"volume:{points}:{reading.InterfaceId}";
-            actions.Add(id, () => ApplyAudioAction(AudioDevices.TryStepVolume(input, reading, points),
-                "The selected device changed or its volume could not be set."));
-            AddToolbarButton(asset, label, id);
-        }
-
-        void AddToolbarButton(string asset, string label, string id, bool pressed = false)
-        {
-            controls.Add(Column(controls.Count == 1 ? "8px" : "4px", [], spacing: "none"));
-            controls.Add(IconButton(asset, dark, Submit(id, label), IconButtonWidth, pressed));
-        }
-    }
-
-    private static object Heading(string text, string spacing) =>
+    internal static object Heading(string text, string spacing) =>
         new { type = "TextBlock", text, spacing, size = "Medium", isSubtle = true, style = "heading" };
 
     internal sealed class AudioDeviceRows
     {
         private AudioDeviceEntry[] _inventory = [];
-        private AudioDeviceEntry? _fallback;
-        private bool _hasDefault;
         private (AudioDeviceEntry Device, string Name, string? Type)[] _ordered = [];
 
-        internal (AudioDeviceEntry Device, string Name, string? Type)[] Get(AudioDeviceEntry[]? devices, AudioReading reading)
+        internal (AudioDeviceEntry Device, string Name, string? Type)[] Get(AudioDeviceEntry[]? devices)
         {
-            var inventory = devices ?? [];
-            bool inventoryChanged = !_inventory.AsSpan().SequenceEqual(inventory);
-            if (inventoryChanged)
+            var entries = devices ?? [];
+            if (!_inventory.AsSpan().SequenceEqual(entries))
             {
-                _inventory = inventory;
-                _hasDefault = Array.Exists(inventory, static device => device.IsDefault);
-            }
-
-            AudioDeviceEntry? fallback = !_hasDefault && reading.Name is { } name
-                ? new AudioDeviceEntry(name, reading.InterfaceId ?? string.Empty, true) : null;
-            if (inventoryChanged || _fallback != fallback)
-            {
-                _fallback = fallback;
-                var entries = fallback is { } extra ? [.. inventory, extra] : inventory;
+                _inventory = entries;
                 var rows = entries.Select(device =>
                 {
                     var label = AudioDeviceLabel(device.Name);
@@ -213,40 +110,58 @@ internal static class DockFlyouts
     }
 
     // Unlike a Container selectAction, a Column selectAction does not add horizontal card padding.
-    private static object IconButton(string asset, bool dark, object action, string height, bool pressed = false) =>
+    internal static object IconButton(string asset, bool dark, object action, string height, bool pressed = false) =>
         Column(IconButtonWidth, [IconImage(asset, dark)], height, spacing: "none", selectAction: action,
             // The pressed artwork uses roughly twice the opacity of WinUI's hover fill.
             backgroundImage: pressed ? new { url = IconUrl("FlyoutMutePressed", dark) } : null);
 
-    private static object DeviceRow(string name, string? subtitle, object icon, string settingsUrl, bool dark, object? action = null)
+    internal static object DeviceRow(string name, string? subtitle, object icon, string? settingsUrl, bool dark, object? action = null,
+        string? status = null)
     {
-        var height = subtitle == null ? DeviceRowHeight : TwoLineDeviceRowHeight;
-        // FactSet uses display text that does not intercept the surrounding action's clicks.
-        var labels = new
-        {
-            type = "FactSet",
-            facts = subtitle == null
-                ? new[] { new { title = "", value = name } }
-                : new[] { new { title = "", value = name }, new { title = "", value = subtitle } },
-        };
+        // Keep a single action on the row. Nested text actions can prevent the entire card from rendering.
+        var lines = new[] { name, subtitle, status }.OfType<string>();
+        object[] labels = action != null
+            ? [new
+            {
+                type = "FactSet",
+                facts = lines.Select((text, index) => new
+                {
+                    title = "",
+                    value = index == 0 && settingsUrl != null ? $"**{text}**" : text,
+                }).ToArray(),
+            }]
+            : lines.Select((text, index) => new
+            {
+                type = "RichTextBlock",
+                spacing = "none",
+                inlines = new[]
+                {
+                    new
+                    {
+                        type = "TextRun",
+                        text,
+                        size = index == 0 ? "Default" : "Small",
+                        weight = index == 0 ? "Bolder" : "Default",
+                        isSubtle = index > 0,
+                    },
+                },
+            }).ToArray();
+
+        var height = settingsUrl == null ? RoleChoiceHeight : DeviceRowHeight;
         object[] content =
         [
             Column("32px", [icon], height),
-            Column("stretch", [labels], height),
+            Column("stretch", labels, height),
         ];
-        return new
-        {
-            type = "ColumnSet",
-            minHeight = height,
-            spacing = "Small",
-            columns = new[]
-            {
-                // Keep the selection hitbox clear of the Settings button.
-                Column("stretch", [new { type = "ColumnSet", columns = content }], height, selectAction: action),
-                Column("12px", [], height, spacing: "none"),
-                IconButton("FlyoutSettings", dark,
-                    new { type = "Action.OpenUrl", title = "Settings", url = settingsUrl }, height),
-            },
-        };
+        // Keep the full icon and label clickable, with an independent Settings action when present.
+        var command = Column("stretch", [new { type = "ColumnSet", columns = content }], height, selectAction: action);
+        object[] columns = settingsUrl == null ? [command] :
+        [
+            command,
+            Column("12px", [], height, spacing: "none"),
+            IconButton("FlyoutSettings", dark,
+                new { type = "Action.OpenUrl", title = "Properties", url = settingsUrl }, height),
+        ];
+        return new { type = "ColumnSet", minHeight = height, spacing = "Small", columns };
     }
 }

@@ -42,14 +42,14 @@ internal static partial class Checks
                     page.Icon.Dark.Icon.EndsWith(glyph + ".Dark.svg", StringComparison.Ordinal),
                     "Each flyout supplies its theme-aware header glyph through the native page icon");
             }
-            Check(mic.Commands.Length == 1 && speaker.Commands.Length == 1, "Unknown audio cannot be changed");
+            Check(mic.Commands.Length == 2 && speaker.Commands.Length == 2, "Unknown audio cannot be changed");
 
             AudioReading input = new(DeviceState.Clear, "Built-in array (AMD Audio Device)", "Input_ID", "InputEndpoint", 50);
             AudioReading output = new(DeviceState.Clear, "Speakers (Soundwire Speakers)", "Output_ID", "OutputEndpoint", 42);
-            AvDeviceSnapshot sample = new(input, output,
-                [new("Built-in array (AMD Audio Device)", "Input_ID", true),
-                    new("Microphone (USB Audio (Dock))", "Comm#ID", false)],
-                [new("Default speakers", "Output_ID", true), new("USB output", "USB_ID", false)],
+            AvDeviceSnapshot sample = new(new(input,
+                [new("Built-in array (AMD Audio Device)", "Input_ID", true, true),
+                    new("Microphone (USB Audio (Dock))", "Comm#ID", false)]),
+                new(output, [new("Default speakers", "Output_ID", true, true), new("USB output", "USB_ID", false)]),
                 [new("Onboard webcam", "Onboard_ID", DeviceState.Blocked, true),
                     new("USB webcam", "USB_Camera_ID", DeviceState.Blocked, false)]);
 
@@ -101,7 +101,7 @@ internal static partial class Checks
             var muteId = CheckFlyoutLayout(mic, speaker, camera);
 
             var outputCard = Card(speaker);
-            provider.Apply(sample with { Outputs = [.. sample.Outputs!] });
+            provider.Apply(sample with { Output = sample.Output with { Devices = [.. sample.Output.Devices!] } });
             Check(outputCard == Card(speaker) && audioRebuilds == 0 && cameraRebuilds == 0 && cameraIconChanges == 1 && micIconChanges == 1 && speakerIconChanges == 1, "An equivalent inventory does not update the Dock");
             provider.Apply(sample with {
                 Cameras = [sample.Cameras![0] with { State = DeviceState.Unknown }, sample.Cameras[1]] });
@@ -123,8 +123,8 @@ internal static partial class Checks
             provider.Apply(sample with
             {
                 Cameras = [],
-                Input = input with { State = DeviceState.Blocked },
-                Output = output with { State = DeviceState.Blocked },
+                Input = sample.Input with { Default = input with { State = DeviceState.Blocked } },
+                Output = sample.Output with { Default = output with { State = DeviceState.Blocked } },
             });
             Check(audioRebuilds == 0 && cameraRebuilds == 0 && cameraIconChanges == 2 && micIconChanges == 2 && speakerIconChanges == 2 &&
                 CurrentItems()[1].Title == "50%" &&
@@ -174,12 +174,12 @@ internal static partial class Checks
             // A volume-only update within the current artwork bucket must not refresh the icon.
             var micChanges = micIconChanges;
             var speakerChanges = speakerIconChanges;
-            provider.Apply(sample with { Input = input with { Percent = 51 }, Output = output with { Percent = 43 } });
+            provider.Apply(sample with { Input = sample.Input with { Default = input with { Percent = 51 } }, Output = sample.Output with { Default = output with { Percent = 43 } } });
             Check(micIconChanges == micChanges && speakerIconChanges == speakerChanges &&
                 CurrentItems()[0].Title == "43%" && CurrentItems()[1].Title == "51%",
                 "Volume-only updates preserve unchanged audio artwork");
 
-            provider.Apply(sample with { Input = input with { State = DeviceState.Blocked } });
+            provider.Apply(sample with { Input = sample.Input with { Default = input with { State = DeviceState.Blocked } } });
             using var mutedCard = JsonDocument.Parse(Card(mic));
             var unmute = AudioControls(mutedCard.RootElement.GetProperty("body"))[6];
             var unmuteId = ButtonAction(unmute).GetProperty("id").GetString();
@@ -193,23 +193,25 @@ internal static partial class Checks
 
             provider.Apply(sample with
             {
-                Inputs = [new("Array (Input 10)", "Input_ID", true), new("Headset (input 2)", "OtherInput_ID", false)],
-                Outputs = [new("Output 10", "Output_ID", true), new("output 2", "OtherOutput_ID", false)],
+                Input = new(input,
+                    [new("Array (Input 10)", "Input_ID", true, true), new("Headset (input 2)", "OtherInput_ID", false)]),
+                Output = new(output,
+                    [new("Output 10", "Output_ID", true, true), new("output 2", "OtherOutput_ID", false)]),
                 Cameras = [new("Camera 10", "Onboard_ID", DeviceState.Blocked, true),
                     new("camera 2", "OtherCamera_ID", DeviceState.Clear, false)],
             });
             Check(RowNames(mic, hasVolume: true) is ["input 2", "Input 10"] &&
                 RowNames(speaker, hasVolume: true) is ["output 2", "Output 10"] &&
                 RowNames(camera, hasVolume: false) is ["camera 2", "Camera 10"] &&
-                Card(camera).Contains("\"value\":\"Inactive\""),
+                Card(camera).Contains("\"text\":\"Inactive\""),
                 "All three flyouts sort by name and number independently of roles");
 
             provider.Apply(sample with
             {
-                Input = input with { Name = "input 2", InterfaceId = "OtherInput_ID" },
-                Output = output with { Name = "output 2", InterfaceId = "OtherOutput_ID" },
-                Inputs = [new("Headset (input 2)", "OtherInput_ID", true), new("Array (Input 10)", "Input_ID", false)],
-                Outputs = [new("output 2", "OtherOutput_ID", true), new("Output 10", "Output_ID", false)],
+                Input = new(input with { Name = "input 2", InterfaceId = "OtherInput_ID" },
+                    [new("Headset (input 2)", "OtherInput_ID", true), new("Array (Input 10)", "Input_ID", false)]),
+                Output = new(output with { Name = "output 2", InterfaceId = "OtherOutput_ID" },
+                    [new("output 2", "OtherOutput_ID", true), new("Output 10", "Output_ID", false)]),
                 Cameras = [new("camera 2", "OtherCamera_ID", DeviceState.Blocked, true),
                     new("Camera 10", "Onboard_ID", DeviceState.Clear, false)],
             });
@@ -219,6 +221,27 @@ internal static partial class Checks
                 "Changing the selected or monitored device leaves every row in place");
 
             CheckStatusMappings(provider, sample, speakerPin, cameraPin, camera);
+            CheckSplitRoles(provider, sample, mic, speaker);
+
+            var calls = new AudioReading(DeviceState.Blocked, "Headset", "Comm#ID", "OtherMic", 28);
+            var split = sample with
+            {
+                Input = sample.Input with { Communications = calls },
+                Output = sample.Output with { Communications = calls with { InterfaceId = "USB_ID", EndpointId = "OtherSpeaker" } },
+            };
+            provider.Apply(split);
+            Check(micPin.GetItems()[0].Title == "28%" && micPin.GetItems()[0].Icon?.Light.Icon.Contains("MicBlocked.Light") == true &&
+                speakerPin.GetItems()[0].Title == "42%" && speakerPin.GetItems()[0].Icon?.Light.Icon.Contains("SpeakerLow.Light") == true,
+                "Split pins follow the communications microphone and ordinary speaker");
+            provider.Apply(split with { Input = split.Input with { Communications = calls with { State = DeviceState.Clear } } });
+            Check(micPin.GetItems()[0].Icon?.Light.Icon.Contains("MicClear.Light") == true,
+                "A communications mute event alone updates the microphone slash");
+            provider.Apply(sample);
+            Check(micPin.GetItems()[0].Title == "50%" && micPin.GetItems()[0].Icon?.Light.Icon.Contains("MicClear.Light") == true,
+                "Rejoining input roles restores the shared reading");
+            provider.Apply(sample with { Input = sample.Input with { Communications = new AudioReading() } });
+            Check(micPin.GetItems()[0].Title == "Unknown" && Card(mic).Contains("50%"),
+                "An unavailable communications microphone never displays the ordinary level on the pin");
             CheckFlyoutVariants(provider, sample, micPin, mic, speaker);
         }
         finally

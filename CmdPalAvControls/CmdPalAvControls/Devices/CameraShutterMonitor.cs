@@ -62,8 +62,6 @@ internal static partial class WindowsInterop
             }
         }
 
-        internal void IgnoreReadSignals() => Volatile.Read(ref _subscription)?.IgnoreReadSignals();
-
         internal bool? ReadColor(string path) =>
             Volatile.Read(ref _subscription) is { } subscription &&
             string.Equals(_path, path, StringComparison.OrdinalIgnoreCase) &&
@@ -118,7 +116,6 @@ internal static partial class WindowsInterop
         private SafeFileHandle? _device;
         private RegisteredWaitHandle? _wait;
         private nint _registration;
-        private long _ignoreUntil;
         private int _removalPending;
 
         private ShutterSubscription(SafeFileHandle device, Action changed, Action removed)
@@ -176,7 +173,7 @@ internal static partial class WindowsInterop
 
             _wait = ThreadPool.RegisterWaitForSingleObject(_signal, (_, _) =>
             {
-                if (IsListening && Environment.TickCount64 >= Volatile.Read(ref _ignoreUntil))
+                if (IsListening)
                 {
                     _changed();
                 }
@@ -208,9 +205,6 @@ internal static partial class WindowsInterop
             flag = null;
             return false;
         }
-
-        // Some drivers echo a shutter notification in response to a property read.
-        internal void IgnoreReadSignals() => Volatile.Write(ref _ignoreUntil, Environment.TickCount64 + 100);
 
         internal void CloseDevice() => Interlocked.Exchange(ref _device, null)?.Dispose();
 

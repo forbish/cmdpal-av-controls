@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 using static CmdPalAvControls.DockStatus;
+using static CmdPalAvControls.CmdPalAvControlsPage;
 
 namespace CmdPalAvControls;
 
@@ -19,13 +20,11 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
     private readonly Task _refresh;
     private readonly DeviceChangeQueue? _refreshRequests;
     private readonly CmdPalAvControlsPage _cameraPage;
-    private readonly CmdPalAvControlsPage _micPage;
-    private readonly CmdPalAvControlsPage _speakerPage;
+    private readonly AudioFlyout _micFlyout;
+    private readonly AudioFlyout _speakerFlyout;
     private readonly ListItem _camera;
     private readonly ListItem _mic;
     private readonly ListItem _speaker;
-    private readonly DockFlyouts.AudioDeviceRows _micRows = new();
-    private readonly DockFlyouts.AudioDeviceRows _speakerRows = new();
     private AvDeviceSnapshot? _state;
     private bool _dark;
     private bool _renderedDark;
@@ -46,28 +45,18 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
         _cameraPage = new CmdPalAvControlsPage("CmdPalAvControls.camera", "Camera",
             () => _refreshRequests?.Signal(DeviceChange.Camera))
         { Icon = StatusIcon("CameraClear") };
-        _micPage = new CmdPalAvControlsPage("CmdPalAvControls.mic", "Microphone",
-            () => _refreshRequests?.Signal(DeviceChange.Input))
-        { Icon = StatusIcon("MicClear") };
-        _speakerPage = new CmdPalAvControlsPage("CmdPalAvControls.speaker", "Speaker",
-            () => _refreshRequests?.Signal(DeviceChange.Output))
-        { Icon = StatusIcon("SpeakerClear") };
-        _micPage.Commands = [SettingsCommand("Open Sound Settings", "ms-settings:sound")];
-        _speakerPage.Commands = [SettingsCommand("Open Sound Settings", "ms-settings:sound")];
-        _cameraPage.Commands =
-        [
-            SettingsCommand("Manage cameras in Windows", "ms-settings:camera"),
-            SettingsCommand("Camera app permissions", "ms-settings:privacy-webcam"),
-        ];
+        _micFlyout = new(true, () => _refreshRequests?.Signal(DeviceChange.Input), StatusIcon("MicClear"));
+        _speakerFlyout = new(false, () => _refreshRequests?.Signal(DeviceChange.Output), StatusIcon("SpeakerClear"));
+        _cameraPage.Commands = [SettingsCommand("Open Camera Settings", "ms-settings:camera")];
         _camera = new ListItem(_cameraPage);
-        _mic = new ListItem(_micPage);
-        _speaker = new ListItem(_speakerPage);
+        _mic = new ListItem(_micFlyout.Page);
+        _speaker = new ListItem(_speakerFlyout.Page);
 
         _commands = [new CommandItem(_cameraPage) { Title = DisplayName, Icon = Icon }];
         _bands =
         [
-            DockBand(_speaker, _speakerPage),
-            DockBand(_mic, _micPage),
+            DockBand(_speaker, _speakerFlyout.Page),
+            DockBand(_mic, _micFlyout.Page),
             DockBand(_camera, _cameraPage),
         ];
         Apply(default);
@@ -90,8 +79,8 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
             DockFlyouts.UpdateCameraPage(_cameraPage, current.Cameras, current.CameraInventoryIncomplete, _dark);
         }
 
-        UpdateAudio(_speakerPage, _speaker, _speakerRows, current.Output, previous?.Output, current.Outputs, previous?.Outputs, input: false);
-        UpdateAudio(_micPage, _mic, _micRows, current.Input, previous?.Input, current.Inputs, previous?.Inputs, input: true);
+        UpdateAudio(_speakerFlyout, _speaker, current.Output, previous?.Output);
+        UpdateAudio(_micFlyout, _mic, current.Input, previous?.Input);
 
         if (camerasChanged || inventoryChanged)
         {
@@ -103,20 +92,25 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
         _state = current;
         _renderedDark = _dark;
 
-        void UpdateAudio(CmdPalAvControlsPage page, ListItem item, DockFlyouts.AudioDeviceRows rows,
-            AudioReading reading, AudioReading? oldReading, AudioDeviceEntry[]? devices, AudioDeviceEntry[]? oldDevices, bool input)
+        void UpdateAudio(AudioFlyout flyout, ListItem item, AudioSnapshot audio, AudioSnapshot? oldAudio)
         {
-            if (reading != oldReading || !SameEntries(devices, oldDevices) || appearanceChanged)
+            if (audio.Default != oldAudio?.Default || audio.Communications != oldAudio?.Communications ||
+                !SameEntries(audio.Devices, oldAudio?.Devices) || appearanceChanged)
             {
-                DockFlyouts.UpdateAudioPage(page, reading, devices, rows, input, _dark);
+                flyout.Update(audio, _dark);
             }
 
+            AudioReading PinReading(AudioSnapshot snapshot) =>
+                flyout.Input ? snapshot.Communications ?? snapshot.Default : snapshot.Default;
+
+            var reading = PinReading(audio);
+            AudioReading? oldReading = oldAudio is { } prior ? PinReading(prior) : null;
             if (reading.State != oldReading?.State || reading.Percent != oldReading?.Percent)
             {
                 UpdateDockItem(item, Asset(reading), oldReading is { } old ? Asset(old) : null, VolumeTitle(reading.Percent));
             }
 
-            string Asset(AudioReading audio) => input ? $"Mic{audio.State}" : SpeakerAsset(audio);
+            string Asset(AudioReading audio) => flyout.Input ? $"Mic{audio.State}" : SpeakerAsset(audio);
         }
     }
 
@@ -165,6 +159,4 @@ public partial class CmdPalAvControlsCommandsProvider : CommandProvider
         return IconHelpers.FromRelativePaths($"{stem}.Light.svg", $"{stem}.Dark.svg");
     }
 
-    private static CommandContextItem SettingsCommand(string label, string uri) =>
-        new(new OpenUrlCommand(uri) { Name = label }) { Title = label };
 }

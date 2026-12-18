@@ -19,6 +19,8 @@ The package and its SHA-256 checksum are written under `CmdPalAvControls/AppPack
 
 The extension uses the 100 px `Assets/StoreLogo.scale-200.png` for its Command Palette icon. Run `./assets/Export-Artwork.ps1` from the repository root with ImageMagick and its librsvg renderer to export the package logos, [256 px Gallery PNG](assets/ExtensionIcon.png), and [GitHub social preview](assets/social-preview.png) from the [SVG master](assets/ExtensionIcon.svg). Repository artwork stays outside the MSIX.
 
+Use the [Store-sized preview](assets/store-preview.png), [speaker controls](assets/speaker-flyout.png), [split microphone controls](assets/microphone-flyout.png) and [device role selection](assets/microphone-roles.png) in that order for Store screenshots. Run `./assets/Export-Artwork.ps1 -StorePreviewOnly` to regenerate the first screenshot from the GitHub preview. The validator checks [desktop image dimensions](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images), PNG format, count and duplicates. The small [Dock strip](assets/dock-controls.png) is for the README and social preview only.
+
 With Windows Developer Mode enabled, register the loose build from the same directory.
 
 ```powershell
@@ -55,7 +57,17 @@ Both build workflows restore from the checked-in NuGet lockfiles using nuget.org
 
 For a Store update, wait for the merged commit's Windows build and artifact verification to pass. Tag that commit with the three-part changelog version, for example `v1.0.0` for MSIX `1.0.0.0`. Before submitting, confirm the candidate's recorded commit matches the tag and verify its SHA-256. If `main` has advanced, build locally from a clean checkout of the tag.
 
+### Listing and release notes
+
+Edit [the Store listing](store/listing.json) for US English copy, artwork order and reference settings. The website, support and privacy URLs are intended destinations. Confirm the saved links in Partner Center before changing them. Keep private certification notes and account data out of Git.
+
+Write customer-facing changes once in the matching [changelog](CHANGELOG.md) section as plain text bullets, one change per line. Put contributor credits after the customer changes under a separate heading. Run `python scripts/store-listing.py` from the repository root to preview the listing with **What's new in this version** populated from that section. Non-trial Store builds include the preview as `CmdPalAvControls-store.msixbundle.listing.json` alongside the verified bundle. Only the bundle goes in the Packages field.
+
+The JSON contains selected [submission API fields](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions). The first automated submission pilot is package-only. Keep listing changes and replacement images in the manual submission process until a separate metadata update is approved. Keep API-created submissions in the API throughout editing. Website, support and privacy links are managed in Partner Center.
+
 In Partner Center, verify that the listing states the Windows 11 and PowerToys Command Palette Dock requirements, and includes the [privacy policy](PRIVACY.md). Use a manual publishing hold when submission and publication need separate approval. After publication, smoke-test the Store install before adding its product ID to the Command Palette Gallery.
+
+The planned Store workflow has three separate steps. Preview verifies the approved commit, successful build run, artifact ID, bundle digest, package identity, publisher, version and architectures without writes. Stage serializes changes by product, stops on a pending draft and verifies that the new draft preserves listings, prices and unrelated packages. Certify requires explicit approval and read-back of the same draft with `targetPublishMode` set to `Manual`. Record product and submission IDs, commit, digest and status internally. Reconcile interrupted uploads against that receipt before retrying. Publication remains an owner action.
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
@@ -114,20 +126,20 @@ Windows device notifications refresh inventories and defaults. Core Audio callba
 
 Camera status comes from passive Media Foundation activity reports and read-only driver queries. The activity monitor restarts after resume and retries failed starts. If Windows re-enables a camera before its capture interface appears, the extension keeps checking for the interface while the device is present.
 
-For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subscribes on the colour interface and pairs it with IR only when both interfaces share a USB parent. A two-second health check covers missed events. The extension also checks the colour interface every 500 ms while the shutter state is settling or the subscription is unavailable. With no matching colour interface, the health check runs every second. The extension queries status without opening a capture stream.
+For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subscribes on the colour interface and pairs it with IR only when both interfaces share a USB parent. Shutter signals within 100 ms of a read share one deferred confirmation. Echoes from that confirmation cannot schedule another. A two-second health check covers missed events. The extension also checks the colour interface every 500 ms while the shutter state is settling or the subscription is unavailable. With no matching colour interface, the health check runs every second. The extension queries status without opening a capture stream.
 
 - **Camera.** The flyout shows each webcam's state. The supported colour/IR module combines both privacy flags in its colour camera row. The Dock chooses the highest state across the rows in this order.
   - **Active** means Windows reports a stream and the camera has no known hardware block.
   - **Inactive** means there is no reported stream or known block, and either the shutter reports clear or Windows reports the camera is idle.
   - **Unknown** means available readings cannot establish a state.
   - **Off** means the hardware privacy control is blocking video.
-  - **Disabled** means Windows has disabled the device. **Manage cameras in Windows** opens the page where it can be re-enabled.
+  - **Disabled** means Windows has disabled the device. **Open Camera Settings** opens the page where it can be re-enabled.
 
-  The Settings cog opens the device's Windows settings, which may show a preview. Keep in mind that a second camera can take priority in the Dock while the flyout still shows the first camera's individual state.
+  The **Properties** cog opens the device's Windows settings, which may show a preview. Keep in mind that a second camera can take priority in the Dock while the flyout still shows the first camera's individual state.
 
-- **Microphone.** The Dock shows the selected input's volume percentage and mute state. The diagnostic probe reports the communications input when it differs.
-- **Speaker.** The icon preserves the volume's wave count when muted. It shows zero waves at 0%, one wave at 1–49%, and two waves at 50–100%.
-- **Audio controls.** Selecting an input or an output sets both the multimedia and communications defaults for that direction. Each row's **Settings** cog opens that device's properties. **Open Sound Settings** opens the main Sound page. The + and − buttons adjust the selected endpoint in two-percentage-point steps. The mute button keeps its volume-appropriate slashed icon and stays highlighted while muted. The monochrome flyout icons follow the Dock’s light or dark override, with the Windows theme as the fallback. Windows media keys still send ordinary system volume commands.
+- **Microphone.** The pin follows the communications input for both percentage and mute, so keyboards that mute this role update the slash. When Windows reports no separate communications input, it follows the default input. If a lookup fails, two retries follow after 250 ms and a further second. During recovery, fresh volume and mute readings still apply to known endpoints. The diagnostic probe reports separate communications readings for either direction when the defaults differ.
+- **Speaker.** The pin follows the ordinary default output even when calls use a different device. The icon preserves the volume's wave count when muted. It shows zero waves at 0%, one wave at 1–49%, and two waves at 50–100%.
+- **Audio controls.** Select a row to open its role menu. **Set as default device** assigns both Windows audio roles for that direction. **Set as default communications device** changes only the communications role. When the roles differ, each has its own volume and mute controls. Each row's **Properties** cog opens that device's properties. **Open Sound Settings** opens the main Sound page. Ctrl+Enter opens Volume Mixer from the device list. Enter opens device properties from the role menu. The + and − buttons adjust the selected endpoint in two-percentage-point steps. The mute button keeps its volume-appropriate slashed icon and stays highlighted while muted. The monochrome flyout icons follow the Dock’s light or dark override, with the Windows theme as the fallback. Windows media keys still send ordinary system volume commands.
 
 ## CI and releases
 
