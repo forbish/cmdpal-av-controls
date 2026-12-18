@@ -1,0 +1,285 @@
+"""Offline Store contract fixtures. No GitHub, Partner Center or Azure calls."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from copy import deepcopy
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import store_candidate as build
+import store_delivery as store
+
+
+def zipped(entries):
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for name, value in entries.items():
+            archive.writestr(name, value)
+    return buffer.getvalue()
+
+
+def bundle(arches=("x64", "arm64"), publisher=store.PUBLISHER, inner=store.NAME):
+    identity = f'Publisher="{publisher}" Version="1.1.0.0"'
+    entries = {}
+    packages = ""
+    for arch in arches:
+        xml = f'<Package><Identity Name="{inner}" {identity} ProcessorArchitecture="{arch}"/></Package>'
+        entries[arch] = zipped({"AppxManifest.xml": xml})
+        packages += f'<Package Architecture="{arch}" FileName="{arch}" Version="1.1.0.0"/>'
+    entries["AppxMetadata/AppxBundleManifest.xml"] = (
+        f'<Bundle><Identity Name="{store.NAME}" {identity}/><Packages>{packages}</Packages></Bundle>')
+    return zipped(entries)
+
+
+class CandidateTests(unittest.TestCase):
+    def test_release_checks_fail_closed(self):
+        require_checks = build.GATE["require_checks"]
+        with patch.dict(require_checks.__globals__, gh_json=lambda *args: [dict(check_runs=[])]):
+            for checks in ([], build.GATE["release_checks"]()):
+                with self.assertRaises(ValueError):
+                    require_checks(build.REPO, "abc", checks, 15368)
+        for app_id, result in ((15368, "skipped"), (1, "success")):
+            check = dict(name="contractor", head_sha="abc", app=dict(id=app_id), status="completed", conclusion=result)
+            with patch.dict(require_checks.__globals__, gh_json=lambda *args: [dict(check_runs=[check])]):
+                with self.assertRaises(ValueError):
+                    require_checks(build.REPO, "abc", ["contractor"], 15368)
+
+    @patch.dict(os.environ, GITHUB_SHA="c" * 40)
+    @patch("store_candidate.subprocess.run")
+    def test_stage_on_older_main(self, git):
+        source, staged = "a" * 40, "b" * 40
+        run = dict(path=".github/workflows/store-delivery.yml", event="workflow_dispatch", head_branch="main",
+                   head_repository=dict(full_name=build.REPO), head_sha=staged, status="completed", conclusion="success")
+        build.verify_stage_run(run, source, inspect=False, reapproved_sha="c" * 40)
+        self.assertEqual([call.args[0][-2:] for call in git.call_args_list], [[source, staged], [staged, "HEAD"]])
+        build.verify_stage_run(run, source, inspect=True)
+        for missing_or_stale in ("", staged):
+            with self.assertRaises(ValueError):
+                build.verify_stage_run(run, source, inspect=False, reapproved_sha=missing_or_stale)
+        run["conclusion"] = "failure"
+        build.verify_stage_run(run, source, inspect=True)
+        with self.assertRaises(ValueError):
+            build.verify_stage_run(run, source, inspect=False)
+        git.side_effect = subprocess.CalledProcessError(1, "git")
+        with self.assertRaises(subprocess.CalledProcessError):
+            build.verify_stage_run(run, source, inspect=True)
+
+    def test_identity(self):
+        build.verify_bundle(bundle(), "1.1.0.0")
+        for bad in (bundle(("x64",)), bundle(publisher="other"), bundle(inner="other")):
+            with self.assertRaises(ValueError):
+                build.verify_bundle(bad, "1.1.0.0")
+        with self.assertRaises(ValueError):
+            build.verify_bundle(bundle(), "1.2.0.0")
+
+    def test_records(self):
+        data = bundle()
+        digest = hashlib.sha256(data).hexdigest()
+        name = build.BUNDLE
+        record = dict(commit="abc", version="1.1.0.0", file=name, trial=False, dirty=False, sha256=digest)
+
+        def verify(approved=digest, **changes):
+            entries = {name: data, name + ".json": json.dumps(dict(record, **changes)),
+                       name + ".sha256": f"{digest} *{name}\r\n"}
+            with ZipFile(io.BytesIO(zipped(entries))) as archive:
+                return build.candidate(archive, "abc", "1.1.0.0", approved)
+
+        self.assertEqual(verify(), (data, digest))
+        for changes in (dict(dirty=True), dict(trial=True), dict(commit="wrong"),
+                        dict(approved="wrong"), dict(sha256="wrong")):
+            with self.assertRaises(ValueError):
+                verify(**changes)
+
+    def test_run(self):
+        run = dict(path=".github/workflows/store-build.yml", event="workflow_dispatch", head_branch="main",
+                   head_repository=dict(full_name=build.REPO), head_sha="abc", status="completed", conclusion="success")
+        build.verify_run(run, "store-build", "abc")
+        for key in ("path", "event", "head_branch", "head_sha", "status", "conclusion"):
+            with self.assertRaises(ValueError):
+                build.verify_run(dict(run, **{key: "other"}), "store-build", "abc")
+
+    @patch("store_candidate.github")
+    @patch("store_candidate.subprocess.check_output")
+    def test_archive_digest(self, output, github):
+        github.return_value = dict(workflow_run=dict(id=42), name="store", expired=False,
+                                   digest="sha256:wrong")
+        output.return_value = zipped({"file": "contents"})
+        with self.assertRaises(ValueError):
+            build.download("42", "1", "store")
+        github.return_value["digest"] = "sha256:" + hashlib.sha256(output.return_value).hexdigest()
+        with build.download("42", "1", "store") as archive:
+            self.assertEqual(archive.read("file"), b"contents")
+
+    @patch("store_candidate.github")
+    def test_artifact_guard(self, github):
+        github.return_value = dict(workflow_run=dict(id=42), name="store", expired=False)
+        for run_id, name in (("41", "store"), ("42", "trial")):
+            with self.assertRaises(ValueError):
+                build.download(run_id, "1", name)
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.bundle = b"fixture"
+        self.details = dict(product=store.PRODUCT, version="1.1.0.0", replace="old.msixbundle",
+                            digest=hashlib.sha256(self.bundle).hexdigest(), sha="abc", build="2", artifact="3")
+        self.app = dict(id=store.PRODUCT, packageIdentityName=store.NAME, publisherName=store.PUBLISHER,
+                        lastPublishedApplicationSubmission=dict(id="10"), pendingApplicationSubmission=None)
+        self.live = dict(id="10", status="Published", targetPublishMode="Immediate",
+                         pricing=dict(priceId="Free"), listings={"en-us": {"description": "old"}},
+                         applicationPackages=[dict(fileName=name, fileStatus="Uploaded", version="1.0.0.0")
+                                              for name in ("old.msixbundle", "other.appx")])
+        self.writes = []
+        self.receipts = []
+        self.draft = None
+        self.data = None
+        self.interrupt = None
+        mock = patch.object(store, "blob", self.blob)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def api(self, method, path="", payload=None):
+        if method == "GET":
+            return deepcopy({"": self.app, "/submissions/10": self.live, "/submissions/11": self.draft}[path])
+        self.writes.append((method, path))
+        if (method, path) == ("POST", "/submissions"):
+            self.draft = dict(deepcopy(self.live), id="11", status="PendingCommit", fileUploadUrl="private")
+            self.app["pendingApplicationSubmission"] = dict(id="11")
+            return deepcopy(self.draft)
+        if (method, path) == ("PUT", "/submissions/11"):
+            self.draft = dict(deepcopy(payload), fileUploadUrl="private")
+        elif (method, path) == ("POST", "/submissions/11/commit"):
+            self.assertEqual(self.draft["targetPublishMode"], "Manual")
+            self.draft["status"] = "CommitStarted"
+            if self.interrupt == "commit":
+                raise TimeoutError
+        else:
+            self.fail("Unexpected Store mutation")
+
+    def blob(self, method, url, data=None):
+        self.assertEqual(url, "private")
+        if method == "PUT":
+            self.data = data
+            if self.interrupt == "upload":
+                raise TimeoutError
+        return self.data
+
+    def execute(self, operation, stage=None):
+        store.deliver(self.api, operation, self.details, self.bundle, self.receipts.append, stage)
+        self.assertNotIn("private", json.dumps(self.receipts))
+        return self.receipts[-1]
+
+    def test_lifecycle(self):
+        self.execute("preview")
+        self.assertFalse(self.writes)
+        stage = self.execute("stage")
+        self.assertEqual(stage["status"], "UploadVerified")
+        self.assertEqual(self.draft["applicationPackages"][1], self.live["applicationPackages"][1])
+        self.assertEqual(self.draft["listings"], self.live["listings"])
+        self.assertEqual(self.draft["pricing"], self.live["pricing"])
+        with ZipFile(io.BytesIO(self.data)) as archive:
+            self.assertEqual(archive.namelist(), [self.draft["applicationPackages"][-1]["fileName"]])
+            self.assertEqual(archive.read(archive.namelist()[0]), self.bundle)
+        self.assertEqual(self.execute("certify", stage)["status"], "CommitStarted")
+        self.assertEqual(len(self.writes), 3)
+
+    def test_cannot_stage_with_unapproved_operation(self):
+        with patch.dict(os.environ, INPUTS='{"operation":"stage"}', ALLOWED_OPERATION=""), \
+                patch.object(store.Path, "read_text", return_value=json.dumps(self.details)), \
+                patch.object(store, "store_api") as api:
+            with self.assertRaises(ValueError):
+                store.main()
+            api.assert_not_called()
+
+    def test_pending_and_interrupted_upload(self):
+        self.interrupt = "upload"
+        with self.assertRaises(TimeoutError):
+            self.execute("stage")
+        interrupted = self.receipts[-1]
+        self.assertEqual(interrupted["status"], "UploadRequested")
+        self.assertEqual(self.execute("preview")["submission"], "11")
+        self.assertEqual(self.execute("preview", dict(interrupted, submission=None))["inspected"], "11")
+        with self.assertRaises(ValueError):
+            self.execute("stage")
+        with self.assertRaises(ValueError):
+            self.execute("certify", interrupted)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_changed_pending_submission(self):
+        stage = self.execute("stage")
+        self.app["pendingApplicationSubmission"] = dict(id="12")
+        with self.assertRaises(ValueError):
+            self.execute("certify", stage)
+        preview = self.execute("preview", stage)
+        self.assertEqual((preview["submission"], preview["inspected"]), ("12", "11"))
+        self.assertEqual(len(self.writes), 2)
+
+    def test_ambiguous_commit(self):
+        stage = self.execute("stage")
+        self.interrupt = "commit"
+        with self.assertRaises(TimeoutError):
+            self.execute("certify", stage)
+        self.assertEqual(self.receipts[-1]["status"], "CommitRequested")
+        self.assertEqual(self.execute("preview", stage)["status"], "CommitStarted")
+        with self.assertRaises(ValueError):
+            self.execute("certify", stage)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_reject_drift(self):
+        stage = self.execute("stage")
+        original = self.draft
+        for changes in (dict(targetPublishMode="Immediate"), dict(pricing={"changed": True}),
+                        dict(listings={"changed": True}), dict(applicationPackages=[]), dict(id="12")):
+            self.draft = dict(original, **changes)
+            with self.assertRaises(ValueError):
+                self.execute("certify", stage)
+        self.draft = original
+        with self.assertRaises(ValueError):
+            self.execute("certify", dict(stage, submission="12"))
+        self.data = b"changed"
+        with self.assertRaises(ValueError):
+            self.execute("certify", stage)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_no_create_on_mismatch(self):
+        for changes in (dict(version="1.0.0.0"), dict(replace="missing"), dict(digest="wrong")):
+            with self.assertRaises(ValueError):
+                store.deliver(self.api, "stage", dict(self.details, **changes), self.bundle, self.receipts.append)
+        self.app["id"] = "other"
+        with self.assertRaises(ValueError):
+            self.execute("stage")
+        self.assertFalse(self.writes)
+
+    def test_stage_receipt_bound_to_candidate(self):
+        stage = self.execute("stage")
+        for field in ("sha", "artifact", "build", "digest"):
+            changed = dict(stage, candidate=dict(stage["candidate"], **{field: "changed"}))
+            with self.assertRaises(ValueError):
+                self.execute("certify", changed)
+        self.assertEqual(len(self.writes), 2)
+
+
+class TransportTests(unittest.TestCase):
+    @patch("store_delivery.request")
+    def test_blob_boundary(self, request):
+        for url in ("http://x.blob.core.windows.net/?sig=s", "https://x.blob.core.windows.net.other/?sig=s"):
+            with self.assertRaises(ValueError):
+                store.blob("PUT", url, b"data")
+        request.assert_not_called()
+        store.blob("PUT", "https://x.blob.core.windows.net/a?sig=s", b"data")
+        self.assertNotIn("Authorization", request.call_args.args[3])
+
+    @unittest.skipUnless(shutil.which("gpg"), "GnuPG is required on the delivery runner")
+    def test_private_receipt(self):
+        with tempfile.TemporaryDirectory(dir=".") as home:
+            with patch.dict(os.environ, GNUPGHOME=os.path.relpath(home).replace("\\", "/"), STORE_RECEIPT_KEY="a" * 64):
+                encrypted = store.crypt(b"internal")
+                self.assertEqual(store.crypt(encrypted, decrypt=True), b"internal")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    store.crypt(encrypted[:-10], decrypt=True)
