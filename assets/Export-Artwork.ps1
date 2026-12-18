@@ -1,10 +1,22 @@
 [CmdletBinding()]
-param()
+param([switch]$StorePreviewOnly)
 
 $ErrorActionPreference = 'Stop'
 $magick = (Get-Command magick.exe -ErrorAction Stop).Source
 $source = Join-Path $PSScriptRoot 'ExtensionIcon.svg'
 $packageAssets = Join-Path $PSScriptRoot '../CmdPalAvControls/CmdPalAvControls/Assets'
+
+function Export-StorePreview {
+    # Preserve the 2:1 composition while meeting the Store desktop height requirement.
+    $storePreview = Join-Path $PSScriptRoot 'store-preview.png'
+    & $magick (Join-Path $PSScriptRoot 'social-preview.png') -resize 1536x768 -strip "PNG24:$storePreview"
+    if ($LASTEXITCODE) { throw "Could not render $storePreview" }
+}
+
+if ($StorePreviewOnly) {
+    Export-StorePreview
+    return
+}
 
 & (Join-Path $PSScriptRoot 'Export-Flyouts.ps1')
 
@@ -52,3 +64,4 @@ $bold = (Join-Path $env:WINDIR 'Fonts/segoeuib.ttf').Replace('\', '/')
         '(' -size 420x48 xc:black -fill white -draw 'roundrectangle 0,0 419,47 8,8' ')' `
         -alpha off -compose CopyOpacity -composite ')' -geometry +498+416 -compose Over -composite -depth 8 -strip $preview
 if ($LASTEXITCODE) { throw "Could not render $preview" }
+Export-StorePreview

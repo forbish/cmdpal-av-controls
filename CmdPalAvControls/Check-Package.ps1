@@ -45,7 +45,7 @@ $identity = $source.Package.Identity
 $architecture = $Platform.ToLowerInvariant()
 $suffix = if ($Configuration -eq 'Debug') { "_${architecture}_Debug.msix" } else { "_${architecture}.msix" }
 $name = "CmdPalAvControls_$($identity.Version)$suffix"
-$packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Recurse -File -Filter $name)
+$packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Depth 1 -File -Filter $name)
 if ($packages.Count -ne 1) {
     throw "Expected one $Configuration $Platform MSIX, found $($packages.Count)."
 }
@@ -65,9 +65,8 @@ $artwork = Get-ChildItem -LiteralPath (Join-Path $project 'Assets') -Recurse -Fi
     Where-Object Extension -in '.png', '.svg'
 $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
 try {
-    $repoArtwork = 'ExtensionIcon.svg', 'ExtensionIcon.png', 'social-preview.png', 'social-backdrop.jpg',
-        'dock-controls.png', 'microphone-flyout.png', 'store-hero-headphones.png', 'store-box-art.png',
-        'store-tile-71.png', 'store-tile-150.png', 'store-tile-300.png'
+    $repoArtwork = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../assets') -Recurse -File |
+        Where-Object Extension -in '.png', '.jpg', '.svg').Name
     $extraArtwork = $archive.Entries | Where-Object { $_.Name -in $repoArtwork }
     if ($extraArtwork) {
         throw "Unexpected repository artwork in the MSIX: $($extraArtwork.FullName -join ', ')"
@@ -83,7 +82,7 @@ try {
         }
         'SpeakerZero', 'SpeakerLow', 'SpeakerBlockedZero', 'SpeakerBlockedLow'
     )
-    $flyoutIcons = 'CameraRow', 'FlyoutSettings', 'FlyoutSelected', 'FlyoutUnselected', 'FlyoutAdd',
+    $flyoutIcons = 'CameraRow', 'FlyoutSettings', 'FlyoutSelected', 'FlyoutDefault', 'FlyoutCommunications', 'FlyoutBack', 'FlyoutUnselected', 'FlyoutAdd',
         'FlyoutSubtract', 'FlyoutMicBlocked', 'FlyoutMutePressed', 'FlyoutSpeakerBlocked',
         'FlyoutSpeakerBlockedLow', 'FlyoutSpeakerBlockedZero'
     foreach ($theme in 'Light', 'Dark') {

@@ -120,8 +120,7 @@ internal sealed class CameraDevices(Action<bool?, bool?>? reportCameraFlags,
                 .Concat(disabledCameras)
                 .OrderBy(camera => camera.InterfaceId, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            return (entries, statusIncomplete || cameras == null ||
-                (entries.Length == 0 && NextCameraRetry != long.MaxValue));
+            return (entries, statusIncomplete || cameras == null || _interfaceRecovery.Pending);
 
             bool IsDisabled(string? id) => disabledCameras.Any(camera => SameId(camera.InterfaceId, id));
 

@@ -1,0 +1,36 @@
+{
+  "productId": "9NJTL6N31851",
+  "publisherDisplayName": "Forbish",
+  "category": "Utilities & tools",
+  "website": "https://github.com/forbish/cmdpal-av-controls",
+  "support": "https://github.com/forbish/cmdpal-av-controls/issues",
+  "privacyPolicy": "https://github.com/forbish/cmdpal-av-controls/blob/main/PRIVACY.md",
+  "artwork": {
+    "windowsAndXbox": "assets/store-hero-headphones.png",
+    "boxArt": "assets/store-box-art.png",
+    "screenshots": [
+      "assets/store-preview.png",
+      "assets/speaker-flyout.png",
+      "assets/microphone-flyout.png",
+      "assets/microphone-roles.png"
+    ]
+  },
+  "listings": {
+    "en-us": {
+      "baseListing": {
+        "title": "Audio and Video Controls",
+        "copyrightAndTrademarkInfo": "Copyright © 2026 Forbish",
+        "shortDescription": "See speaker and microphone levels and camera status on the PowerToys Command Palette Dock. Switch audio devices, adjust volume, and toggle mute from the Dock.",
+        "description": "Manage your speakers, microphone, and cameras from the PowerToys Command Palette Dock. Pin each control individually to keep the devices you use most within reach.\n\nUse a headset for calls and speakers for everything else. Choose separate Windows defaults for calls and other audio, or use one device for both. When the defaults differ, you can adjust volume and mute each device independently.\n\nThe microphone pin shows the volume and mute state of your default communications microphone. The speaker pin follows your default output. Open either flyout to change devices, open device properties, or go to Volume Mixer.\n\nCheck whether each camera is active, inactive, blocked, or disabled when Windows and the device report that status. Open its Windows settings directly from the camera flyout.\n\nRequires Windows 11 and Microsoft PowerToys with Command Palette and its Dock enabled.",
+        "features": [
+          "Pin speaker, microphone, and camera controls individually",
+          "Choose separate default devices for calls and other audio",
+          "Adjust volume and mute independently for each default",
+          "See the communications microphone's mute state on the Dock",
+          "Check camera status and open device properties",
+          "Open Volume Mixer with Ctrl+Enter from either audio device list"
+        ]
+      }
+    }
+  }
+}

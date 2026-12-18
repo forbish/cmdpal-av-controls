@@ -14,13 +14,42 @@ internal sealed partial class CmdPalAvControlsPage : ContentPage
     private static readonly ConcurrentDictionary<string, string> IconUrls = new();
 
     private readonly Action? _refresh;
+    private readonly Action? _onOpen;
+    private string? _propertiesUrl;
     private readonly CardContent _card = new() { DataJson = "{}" };
 
-    internal CmdPalAvControlsPage(string id, string title, Action? refresh = null) =>
-        (Id, Name, _refresh) = (id, title, refresh);
+    internal CmdPalAvControlsPage(string id, string title, Action? refresh = null, Action? onOpen = null)
+    {
+        (Id, Name, _refresh, _onOpen) = (id, title, refresh, onOpen);
+        if (onOpen != null)
+        {
+            Commands = AudioCommands();
+        }
+    }
+
+    internal static CommandContextItem SettingsCommand(string label, string uri) =>
+        new(new OpenUrlCommand(uri) { Name = label }) { Title = label };
+
+    private static IContextItem[] AudioCommands() =>
+    [
+        SettingsCommand("Open Sound Settings", "ms-settings:sound"),
+        SettingsCommand("Open Volume Mixer", "ms-settings:apps-volume"),
+    ];
+
+    internal void SetAudioFooter(string? propertiesUrl)
+    {
+        if (_propertiesUrl == propertiesUrl)
+        {
+            return;
+        }
+
+        Commands = propertiesUrl == null ? AudioCommands() : [SettingsCommand("Open Device Properties", propertiesUrl)];
+        _propertiesUrl = propertiesUrl;
+    }
 
     public override IContent[] GetContent()
     {
+        _onOpen?.Invoke();
         RequestRefresh();
         return [_card];
     }
@@ -48,7 +77,7 @@ internal sealed partial class CmdPalAvControlsPage : ContentPage
         object? selectAction = null, object? backgroundImage = null) =>
         new { type = "Column", width, minHeight, spacing, verticalContentAlignment = "Center", items, selectAction, backgroundImage };
 
-    internal static object Submit(string id, string title) =>
+    internal static object Submit(string id, string? title = null) =>
         new { type = "Action.Submit", id, title, data = new { action = id } };
 
     private sealed partial class CardContent : FormContent

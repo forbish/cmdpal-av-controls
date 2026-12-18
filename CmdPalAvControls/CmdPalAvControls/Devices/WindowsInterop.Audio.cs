@@ -11,11 +11,11 @@ internal static partial class WindowsInterop
 
     private static readonly Guid AudioDeviceEnumeratorClass = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
 
-    internal static (bool? Muted, int? Percent) ReadAudio(string endpointId, bool includeVolume) =>
+    internal static (bool? Muted, int? Percent) ReadAudio(string endpointId) =>
         WithEndpoint<(bool?, int?)>(endpointId, volume =>
         {
             bool? muted = volume.GetMute(out int mute) >= 0 ? mute != 0 : null;
-            int? percent = includeVolume && volume.GetMasterVolumeLevelScalar(out float level) >= 0 &&
+            int? percent = volume.GetMasterVolumeLevelScalar(out float level) >= 0 &&
                 float.IsFinite(level) && level is >= 0 and <= 1 ? (int)Math.Round(level * 100) : null;
             return (muted, percent);
         }) ?? default;
