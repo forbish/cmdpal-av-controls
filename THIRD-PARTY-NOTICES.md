@@ -4,6 +4,8 @@ The PowerToys Command Palette scaffold is copyright Microsoft Corporation. The s
 
 The Dock and flyout icons are adapted from [Microsoft Fluent System Icons](https://github.com/microsoft/fluentui-system-icons/tree/a3de63245b4fa49c30e20d9838593a105affe774) under the [MIT licence](CmdPalAvControls/CmdPalAvControls/Assets/Controls/FluentIcons-LICENSE.txt).
 
+The SVGs under `assets/flyout/ic_fluent_*` come from the same revision and use a normalized black fill. The exporter applies the theme colour.
+
 ## Microsoft Store hero artwork
 
 The [Store hero image](assets/store-hero-headphones.png) is adapted from [Headphones on a laptop by Laurent Jollet](https://unsplash.com/photos/black-and-gray-headphones-on-macbook-pro-btSph6zI4do) under the [Unsplash License](https://unsplash.com/license). The image is cropped to 16:9 with a dark fade at the bottom.

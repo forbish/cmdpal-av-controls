@@ -30,6 +30,23 @@ For a code-only rebuild of the same loose registration, close Command Palette an
 
 Reload Command Palette extensions, then pin **Speaker**, **Microphone**, or **Camera** in Dock edit mode. If Windows rejects re-registration after a manifest change, raise the four-part package version and rebuild. Keep the development publisher and Dock IDs stable to preserve existing pins.
 
+## Refresh artwork
+
+Run `./assets/Export-Artwork.ps1` on Windows after changing the logo, Dock capture or backdrop. Review the resulting Git diff. A second run with the same renderer and fonts should leave the images unchanged.
+
+| Source | Used for |
+| --- | --- |
+| `assets/ExtensionIcon.svg` | Master for the Gallery PNG, Store box art and optional tile uploads, social preview and all top-level package PNGs. Edit the SVG once. |
+| `assets/dock-controls.png` and `assets/social-backdrop.jpg` | Dock screenshot and cropped photo for the social preview. Replace the capture when the pins change. |
+| Flyout screenshots in `assets/` | Original captures for the README and Store. Recapture these when the UI changes. |
+| `assets/store-hero-headphones.png` | Finished Windows and Xbox banner. See [third-party notices](THIRD-PARTY-NOTICES.md) for the photo and crop. |
+| `CmdPalAvControls/CmdPalAvControls/Assets/Controls/` | Runtime artwork. The Dock uses paired light and dark SVGs. Camera and mute flyout glyphs reuse these sources. Keep the Fluent licence with them. |
+| `assets/flyout/` | Fluent glyphs unique to the flyouts and the custom pressed background. The exporter derives both themes and renders at twice the display size. |
+
+Run `./assets/Export-Flyouts.ps1` for the flyouts alone. The full artwork export also runs this step. Add new icons to the appropriate source map in that script and to the required assets in `CmdPalAvControls/Check-Package.ps1`. Review the generated PNGs alongside their sources.
+
+Windows selects package logo variants by scale or target size. The Gallery PNG and the 150 px and 300 px Store tiles are copies of matching package images. The root copies keep upload files together and stay outside the MSIX.
+
 ## Build a Store candidate
 
 Set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` from Partner Center. Dispatch **Store candidate build** from `main` or run `CmdPalAvControls/Build-StorePackage.ps1` on Windows from a clean reviewed checkout with PowerShell 7 and Python 3. The default submission candidate requires a matching changelog version, such as `0.0.4` for MSIX package `0.0.4.0`. Both entry points build and verify an unsigned x64 and ARM64 bundle and record the source commit, package version and SHA-256 before manual submission. A trial dispatch or local `-Trial` builds a distinctly named bundle and records `trial: true`. Both use the rotating `Store/Candidate` directory. Previously released files directly under `Store` are preserved.
