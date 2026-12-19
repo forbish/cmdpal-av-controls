@@ -12,35 +12,35 @@
           "source": "workflows/release-changelog.yml",
           "target": ".github/workflows/release-changelog.yml",
           "digest": "sha256:2c0707d7e14716aa935cec28562aafa23a46225356ddbc8f4671ab2393eb13fb",
-          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/b77febea5007a7d775a5c2d0c063471a452baf34/workflows/release-changelog.yml"
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/91e2ea2f688cb0e276f15aeea93943e64d7bd3a9/workflows/release-changelog.yml"
         },
         {
           "source": "release/check-msix-release.ps1",
           "target": "scripts/check-msix-release.ps1",
           "digest": "sha256:6eb46072f350633b4e625f64d9a309998b537b26a3d17163649bb6ae2f9d13df",
-          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/b77febea5007a7d775a5c2d0c063471a452baf34/release/check-msix-release.ps1"
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/91e2ea2f688cb0e276f15aeea93943e64d7bd3a9/release/check-msix-release.ps1"
         },
         {
           "source": "tools/release-changelog.py",
           "target": "scripts/release-changelog.py",
-          "digest": "sha256:602dd55705aec1d16f89b05f96471384fb0ba32e188af454b5a52316bacca0bb",
-          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/b77febea5007a7d775a5c2d0c063471a452baf34/tools/release-changelog.py"
+          "digest": "sha256:bf2977846931728f54de8f8effc0bd9dbcf8034553bb5a57b19302a84cbd7cb1",
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/91e2ea2f688cb0e276f15aeea93943e64d7bd3a9/tools/release-changelog.py"
         },
         {
           "source": "release/release-gate.py",
           "target": "scripts/release-gate.py",
-          "digest": "sha256:684f482063147978fbdb9f3e73fde4dc1f63ca0f9af36cf9a3446076320a1628",
-          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/b77febea5007a7d775a5c2d0c063471a452baf34/release/release-gate.py"
+          "digest": "sha256:78fb2e500e532ced7cfc470e7076df8cf593d28c2f7e577b3c8d5a72c3fa3c94",
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/91e2ea2f688cb0e276f15aeea93943e64d7bd3a9/release/release-gate.py"
         },
         {
           "source": "release/publish-source.yml",
           "target": ".github/workflows/release-source.yml",
-          "digest": "sha256:3e47faeaf6b43be3a70884ddddc2696d62b3337a550edac6a85f6e29a42fc48a",
-          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/b77febea5007a7d775a5c2d0c063471a452baf34/release/publish-source.yml"
+          "digest": "sha256:8698904307e80aede0fed689bbf2e6b28407a57948a2205ecc33c456a0862263",
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/91e2ea2f688cb0e276f15aeea93943e64d7bd3a9/release/publish-source.yml"
         }
       ],
       "currentValue": "library",
-      "currentDigest": "b77febea5007a7d775a5c2d0c063471a452baf34",
+      "currentDigest": "91e2ea2f688cb0e276f15aeea93943e64d7bd3a9",
       "datasource": "git-refs",
       "versioning": "git",
       "depName": "forbish/repo-template-release-contract",
