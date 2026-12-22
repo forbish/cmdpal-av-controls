@@ -135,8 +135,12 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then RELEASE_OPERATION=auto; fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s' "$RELEASE_NOTES" | base64 --decode > "$notes"
-          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -c --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | first // null')
+          find_release() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -c --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] |
+                if length > 1 then error("Ambiguous tag") else first // null end'
+          }
+          release=$(find_release)
           if [[ "$release" == null ]]; then
             if [[ "$RELEASE_OPERATION" == publish ]]; then
               echo 'Create and review a draft first.' >&2
@@ -144,21 +148,24 @@ jobs:
             fi
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "$RELEASE_TITLE" --notes-file "$notes"
+            release=$(find_release)
           elif [[ "$RELEASE_OPERATION" == auto ]] &&
             jq -e '.draft == false and .immutable and (.assets | length == 0)' <<< "$release" >/dev/null; then
             echo 'This immutable source release is already published.'
             exit 0
-          else
-            jq -e '.draft and (.prerelease == false) and (.assets | length == 0)' <<< "$release" >/dev/null
-            if [[ "$RELEASE_OPERATION" == auto ]]; then
-              # A manually edited draft requires explicit review and publish.
-              jq -e --arg title "$RELEASE_TITLE" --rawfile notes "$notes" '
-                .name == $title and (.body | rtrimstr("\n")) == ($notes | rtrimstr("\n"))' \
-                <<< "$release" >/dev/null
-            fi
           fi
+          id=$(jq -er '.id | numbers' <<< "$release")
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
+          gh api "$endpoint" | jq -e --arg title "$RELEASE_TITLE" --arg tag "$RELEASE_TAG" --rawfile notes "$notes" '
+            def normalized: gsub("[ \t]*\r?\n"; "\n") | sub("[ \t\n]+$"; "");
+            .tag_name == $tag and .draft == true and .prerelease == false and .assets == [] and
+            .name == $title and ($notes | normalized | length > 0) and
+            (.body | normalized) == ($notes | normalized)' >/dev/null || {
+              echo 'Draft metadata or notes differ. Check the tagged changelog and notes-footer.' >&2
+              exit 1
+            }
           if [[ "$RELEASE_OPERATION" == draft ]]; then exit 0; fi
           require_tag_target
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isImmutable,assets \
-            --jq '(.isDraft == false) and .isImmutable and (.assets | length == 0)' | grep -Fx true
+          gh api --method PATCH "$endpoint" -F draft=false >/dev/null
+          gh api "$endpoint" | jq -e --arg tag "$RELEASE_TAG" '
+            .tag_name == $tag and .draft == false and .immutable == true and .assets == []' >/dev/null
