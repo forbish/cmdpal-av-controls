@@ -93,7 +93,7 @@ def listing_fields():
 
     manifest = ElementTree.parse(ROOT / "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest")
     version = manifest.find("{*}Identity").attrib["Version"].removesuffix(".0")
-    contract = runpy.run_path(str(ROOT / "scripts/release-changelog.py"))
+    contract = runpy.run_path(str(ROOT / ".github/scripts/release-changelog.py"))
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     contract["check"](changelog, version)
     headings = contract["sections"](changelog)

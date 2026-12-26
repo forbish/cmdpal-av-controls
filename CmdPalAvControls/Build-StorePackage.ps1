@@ -20,7 +20,7 @@ $workingChanges = git -C $root status --porcelain --untracked-files=all
 if ($LASTEXITCODE -ne 0) { throw 'Could not verify the candidate source checkout.' }
 if (!$Trial) {
     if ($workingChanges) { throw 'A submission candidate requires a clean checkout.' }
-    & (Join-Path $root 'scripts/check-msix-release.ps1') -Manifest 'CmdPalAvControls/CmdPalAvControls/Package.appxmanifest'
+    & (Join-Path $root '.github/scripts/check-msix-release.ps1') -Manifest 'CmdPalAvControls/CmdPalAvControls/Package.appxmanifest'
     $listing = python (Join-Path $root 'scripts/store-listing.py')
     if ($LASTEXITCODE -ne 0) { throw 'Invalid Store listing.' }
 }

@@ -16,7 +16,7 @@ PRODUCT = "9NJTL6N31851"
 NAME = "Forbish.AudioandVideoControls"
 PUBLISHER = "CN=855966FA-6B5C-4FFD-BB1B-C05CD5D25B11"
 BUNDLE = "CmdPalAvControls-store.msixbundle"
-GATE = runpy.run_path(str(Path(__file__).with_name("release-gate.py")))
+GATE = runpy.run_path(str(Path(__file__).resolve().parents[1] / ".github/scripts/release-gate.py"))
 
 
 def require(condition, message):

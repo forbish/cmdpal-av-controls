@@ -77,9 +77,9 @@ jobs:
           if [[ -n "$MSIX_MANIFEST" ]]; then
             [[ "$MSIX_MANIFEST" =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$ ]]
             [[ "/$MSIX_MANIFEST/" != *"/../"* && "/$MSIX_MANIFEST/" != *"/./"* ]]
-            mkdir -p "$evidence/$(dirname "$MSIX_MANIFEST")" "$evidence/scripts"
+            mkdir -p "$evidence/$(dirname "$MSIX_MANIFEST")" "$evidence/.github/scripts"
             git show "$RELEASE_SHA:$MSIX_MANIFEST" > "$evidence/$MSIX_MANIFEST"
-            cp scripts/check-msix-release.ps1 scripts/release-changelog.py "$evidence/scripts/"
+            cp .github/scripts/check-msix-release.ps1 .github/scripts/release-changelog.py "$evidence/.github/scripts/"
           fi
       - name: Verify tagged source and existing CI
         id: gate
@@ -94,11 +94,11 @@ jobs:
           cd "$RUNNER_TEMP/release-source"
           notes="$RUNNER_TEMP/release-notes.md"
           if [[ -n "$MSIX_MANIFEST" ]]; then
-            pwsh -NoProfile -File scripts/check-msix-release.ps1 -Manifest "$MSIX_MANIFEST" -Tag "$RELEASE_TAG"
+            pwsh -NoProfile -File .github/scripts/check-msix-release.ps1 -Manifest "$MSIX_MANIFEST" -Tag "$RELEASE_TAG"
           fi
           wait_seconds=0
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then wait_seconds=240; fi
-          python3 "$GITHUB_WORKSPACE/scripts/release-gate.py" --tag "$RELEASE_TAG" \
+          python3 "$GITHUB_WORKSPACE/.github/scripts/release-gate.py" --tag "$RELEASE_TAG" \
             --profile source --repository "$GITHUB_REPOSITORY" --sha "$RELEASE_SHA" \
             --checks "$RELEASE_CHECKS" --app-id 15368 --wait-seconds "$wait_seconds" --notes-file "$notes"
           if [[ -n "$NOTES_FOOTER" ]]; then printf '\n%s\n' "$NOTES_FOOTER" >> "$notes"; fi
