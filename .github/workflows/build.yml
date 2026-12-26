@@ -35,7 +35,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: ../scripts/check-msix-release.ps1 -Manifest CmdPalAvControls/CmdPalAvControls/Package.appxmanifest -Base $env:BASE_SHA
+        run: ../.github/scripts/check-msix-release.ps1 -Manifest CmdPalAvControls/CmdPalAvControls/Package.appxmanifest -Base $env:BASE_SHA
       - name: Validate Store listing and release notes
         run: python -B ../scripts/store-listing.py > $null
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

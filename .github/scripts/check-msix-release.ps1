@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $path = Join-Path $root $Manifest
 $xml = [xml](Get-Content -LiteralPath $path -Raw)
 $msix = [string]$xml.Package.Identity.Version
