@@ -99,12 +99,37 @@ def candidate(archive, sha, version, digest):
     return data, actual
 
 
+def listing_plan(archive, sha):
+    renderer = runpy.run_path(str(Path(__file__).with_name("store-listing.py")))
+    source = renderer["read_source"]()
+    fields = json.loads(archive.read(BUNDLE + ".listing.json"))
+    require(source["productId"] == PRODUCT and fields == renderer["listing_fields"](),
+            "Candidate listing differs from reviewed listing")
+    art = source["artwork"]
+    images = []
+    for role, paths in (("Screenshot", art["screenshots"]), ("StoreLogoSquare", [art["boxArt"]]),
+                        ("StoreLogo9x16", [art["posterArt"]]), ("PromotionalArt16x9", [art["windowsAndXbox"]]),
+                        ("Icon", ["assets/store-tile-300.png"])):
+        for path in paths:
+            data = (renderer["ROOT"] / path).read_bytes()
+            require(data == subprocess.check_output(["git", "show", f"{sha}:{path}"]), "Artwork changed")
+            if role == "Icon":
+                require(data[16:24] == (300).to_bytes(4, "big") * 2, "Invalid tile dimensions")
+            images.append(dict(role=role, path=path, digest=hashlib.sha256(data).hexdigest()))
+    listing = fields["listings"]["en-us"]["baseListing"]
+    require(set(listing) == {"title", "copyrightAndTrademarkInfo", "description", "shortDescription",
+                             "features", "releaseNotes"}, "Unexpected listing fields")
+    return dict(fields=listing, images=images)
+
+
 def prepare(inputs):
     sha = inputs["source_sha"]
     require(re.fullmatch("[0-9a-f]{40}", sha), "Expected full source SHA")
     run_id = number(inputs["build_run_id"])
     artifact_id = number(inputs["artifact_id"])
-    verify_run(github(f"actions/runs/{run_id}"), "store-build", sha)
+    run = github(f"actions/runs/{run_id}")
+    verify_run(run, "store-build", sha)
+    require(run["run_attempt"] == 1, "Expected original build attempt")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
     path = "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest"
     xml = subprocess.check_output(["git", "show", f"{sha}:{path}"])
@@ -112,6 +137,8 @@ def prepare(inputs):
     GATE["require_checks"](REPO, sha, GATE["release_checks"](), 15368)
     digest = inputs.get("sha256", "")
     if inputs["operation"] != "preview":
+        if inputs["operation"] in ("stage", "release") and sha != os.environ["GITHUB_SHA"]:
+            require(inputs.get("reapproved_sha") == os.environ["GITHUB_SHA"], "Review current main")
         require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
         require(re.fullmatch(r"\d+\.\d+\.\d+\.0", version), "Invalid release version")
         tag = "v" + version[:-2]
@@ -119,7 +146,8 @@ def prepare(inputs):
         require(ref.strip() == sha, "Release tag mismatch")
     with download(run_id, artifact_id, "cmdpal-av-controls-store-candidate") as archive:
         data, actual = candidate(archive, sha, version, digest)
-    return data, dict(product=PRODUCT, sha=sha, version=version, digest=actual,
+        listing = listing_plan(archive, sha) if inputs.get("include_listing") is True else None
+    return data, dict(listing=listing, product=PRODUCT, sha=sha, version=version, digest=actual,
                       build=run_id, artifact=artifact_id, replace=inputs.get("replace_file", ""))
 
 
@@ -128,9 +156,9 @@ def main():
     require(os.environ["GITHUB_REPOSITORY"] == REPO
             and github("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"],
             "Dispatch the current main revision")
-    require(inputs["operation"] in ("preview", "stage", "certify"), "Unknown operation")
+    require(inputs["operation"] in ("preview", "stage", "certify", "release"), "Unknown operation")
     require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
-    require(inputs["operation"] != "stage" or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    require(inputs["operation"] not in ("stage", "release") or not inputs.get("stage_run_id"), "Unexpected stage ID")
     data, details = prepare(inputs)
     print(f"Verified {details['version']} SHA-256 {details['digest']}")
     if inputs.get("stage_run_id"):

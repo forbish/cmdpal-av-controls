@@ -155,7 +155,7 @@ class DeliveryTests(unittest.TestCase):
         if (method, path) == ("PUT", "/submissions/11"):
             self.draft = dict(deepcopy(payload), fileUploadUrl="private")
         elif (method, path) == ("POST", "/submissions/11/commit"):
-            self.assertEqual(self.draft["targetPublishMode"], "Manual")
+            self.assertEqual(self.draft["targetPublishMode"], getattr(self, "expected_mode", "Manual"))
             self.draft["status"] = "CommitStarted"
             if self.interrupt == "commit":
                 raise TimeoutError
@@ -174,6 +174,57 @@ class DeliveryTests(unittest.TestCase):
         store.deliver(self.api, operation, self.details, self.bundle, self.receipts.append, stage)
         self.assertNotIn("private", json.dumps(self.receipts))
         return self.receipts[-1]
+
+    def artwork(self):
+        path = store.Path(__file__).resolve().parents[1] / "assets/store-tile-300.png"
+        self.live["listings"] = {"en-US": {"baseListing": dict(title="AV", keywords=["audio"], images=[
+            dict(imageType="Icon", fileName="old.png", fileStatus="Uploaded"),
+            dict(imageType="MobileScreenshot", fileName="keep.png", fileStatus="Uploaded")])},
+            "fr": {"title": "preserved"}}
+        self.details["listing"] = dict(fields=dict(title="AV", releaseNotes="New icon"),
+                                       images=[dict(role="Icon", path=str(path),
+                                                    digest=hashlib.sha256(path.read_bytes()).hexdigest())])
+        return self.execute("preview")["plan"]
+
+    def release(self, plan):
+        self.expected_mode = "Immediate"
+        store.deliver(self.api, "release", self.details, self.bundle, self.receipts.append, approved_plan=plan)
+
+    def test_release_with_artwork(self):
+        plan = self.artwork()
+        self.assertFalse(self.writes)
+        self.release(plan)
+        base = self.draft["listings"]["en-US"]["baseListing"]
+        self.assertEqual(base["releaseNotes"], "New icon")
+        self.assertEqual(base["keywords"], ["audio"])
+        self.assertEqual(self.draft["listings"]["fr"], self.live["listings"]["fr"])
+        self.assertEqual([i["fileStatus"] for i in base["images"]], ["PendingDelete", "Uploaded", "PendingUpload"])
+        with ZipFile(io.BytesIO(self.data)) as archive:
+            png = archive.read(base["images"][-1]["fileName"])
+            self.assertEqual(hashlib.sha256(png).hexdigest(), self.details["listing"]["images"][0]["digest"])
+        self.assertEqual(self.receipts[-1]["status"], "CommitStarted")
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_release_drift(self):
+        plan = self.artwork()
+        self.live["pricing"]["priceId"] = "changed"
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.details["listing"]["images"][0]["digest"] = "wrong"
+        with self.assertRaises(ValueError):
+            self.release(store.fingerprint(self.live, self.details))
+        self.assertFalse(self.writes)
+
+    def test_release_interrupted(self):
+        plan = self.artwork()
+        self.interrupt = "upload"
+        with self.assertRaises(TimeoutError):
+            self.release(plan)
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.assertEqual(len(self.writes), 2)
 
     def test_lifecycle(self):
         self.execute("preview")
