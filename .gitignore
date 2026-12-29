@@ -23,3 +23,7 @@ artifacts/
 *.msixupload
 .env
 .env.*
+
+# Desktop metadata
+.DS_Store
+Thumbs.db
