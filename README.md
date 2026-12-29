@@ -7,7 +7,7 @@
 
 This extension adds separate speaker, microphone, and webcam controls to the Dock. It requires Microsoft PowerToys with Command Palette and its Dock enabled.
 
-![Dock pins showing muted speaker and microphone at 50%, and the camera off](assets/dock-controls.png)
+![Audio and Video Controls on the PowerToys Command Palette Dock](assets/social-preview.png)
 
 ## Controls
 
@@ -20,6 +20,8 @@ The Speaker pin shows the default output's volume and mute state. The Microphone
 ### Camera
 
 Shows the highest reported state across available webcams. Open it to see each camera's state and open its Windows settings.
+
+![Camera flyout showing an inactive integrated camera](assets/camera-flyout.png)
 
 ## Get started
 

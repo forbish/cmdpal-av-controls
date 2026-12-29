@@ -6,10 +6,6 @@ The Dock and flyout icons are adapted from [Microsoft Fluent System Icons](https
 
 The SVGs under `assets/flyout/ic_fluent_*` come from the same revision and use a normalized black fill. The exporter applies the theme colour.
 
-## Microsoft Store hero artwork
-
-The [Store hero image](assets/store-hero-headphones.png) is adapted from [Headphones on a laptop by Laurent Jollet](https://unsplash.com/photos/black-and-gray-headphones-on-macbook-pro-btSph6zI4do) under the [Unsplash License](https://unsplash.com/license). The image is cropped to 16:9 with a dark fade at the bottom.
-
 ## PowerToys scaffold license
 
 MIT License
