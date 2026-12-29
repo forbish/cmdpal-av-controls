@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.1.1]
+
+- Refresh the Audio and Video Controls icon in Windows and Command Palette.
+
 ## [1.1.0]
 
 - Choose a separate microphone or speaker for calls, or set one device for both roles.
