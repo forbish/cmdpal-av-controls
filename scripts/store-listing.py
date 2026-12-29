@@ -18,7 +18,7 @@ def check_artwork(art):
         raise ValueError("Provide 1 to 10 desktop screenshots")
 
     seen = set()
-    for image in [art["windowsAndXbox"], art["boxArt"], *screenshots]:
+    for image in [art["windowsAndXbox"], art["boxArt"], art["posterArt"], *screenshots]:
         path = (ROOT / image).resolve()
         if not path.is_relative_to(ROOT / "assets") or path.suffix.lower() != ".png":
             raise ValueError(f"Expected a repository PNG: {image}")
@@ -30,6 +30,8 @@ def check_artwork(art):
             valid = size in ((1920, 1080), (3840, 2160))
         elif image == art["boxArt"]:
             valid = size in ((1080, 1080), (2160, 2160))
+        elif image == art["posterArt"]:
+            valid = size in ((720, 1080), (1440, 2160))
         else:
             valid = size[0] >= 1366 and size[1] >= 768
         if not valid:

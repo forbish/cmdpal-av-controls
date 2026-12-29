@@ -17,10 +17,6 @@ dotnet build CmdPalAvControls.sln -p:Platform=x64 -p:AppxPackageSigningEnabled=f
 
 The package and its SHA-256 checksum are written under `CmdPalAvControls/AppPackages` relative to the solution directory. The verification script compares the packaged binaries and artwork with the build outputs and source assets, checks the manifest and required files, and writes the checksum.
 
-The extension uses the 100 px `Assets/StoreLogo.scale-200.png` for its Command Palette icon. Run `./assets/Export-Artwork.ps1` from the repository root with ImageMagick and its librsvg renderer to export the package logos, [256 px Gallery PNG](assets/ExtensionIcon.png), and [GitHub social preview](assets/social-preview.png) from the [SVG master](assets/ExtensionIcon.svg). Repository artwork stays outside the MSIX.
-
-Use the [Store-sized preview](assets/store-preview.png), [speaker controls](assets/speaker-flyout.png), [split microphone controls](assets/microphone-flyout.png) and [device role selection](assets/microphone-roles.png) in that order for Store screenshots. Run `./assets/Export-Artwork.ps1 -StorePreviewOnly` to regenerate the first screenshot from the GitHub preview. The validator checks [desktop image dimensions](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images), PNG format, count and duplicates. The small [Dock strip](assets/dock-controls.png) is for the README and social preview only.
-
 With Windows Developer Mode enabled, register the loose build from the same directory.
 
 ```powershell
@@ -34,18 +30,20 @@ Reload Command Palette extensions, then pin **Speaker**, **Microphone**, or **Ca
 
 ## Refresh artwork
 
-Run `./assets/Export-Artwork.ps1` on Windows after changing the logo, Dock capture or backdrop. Review the resulting Git diff. A second run with the same renderer and fonts should leave the images unchanged.
+Run `./assets/Export-Artwork.ps1` on Windows with ImageMagick and librsvg. A second run with the same renderer should produce identical files. The package includes only runtime assets. Command Palette uses the 100 px `Assets/StoreLogo.scale-200.png`.
 
 | Source | Used for |
 | --- | --- |
-| `assets/ExtensionIcon.svg` | Master for the Gallery PNG, Store box art and optional tile uploads, social preview and all top-level package PNGs. Edit the SVG once. |
-| `assets/dock-controls.png` and `assets/social-backdrop.jpg` | Dock screenshot and cropped photo for the social preview. Replace the capture when the pins change. |
-| Flyout screenshots in `assets/` | Original captures for the README and Store. Recapture these when the UI changes. |
-| `assets/store-hero-headphones.png` | Finished Windows and Xbox banner. See [third-party notices](THIRD-PARTY-NOTICES.md) for the photo and crop. |
+| [Icon](assets/masters/icon.png) | All package logos, splash screen, [Gallery icon](assets/ExtensionIcon.png), Store box art and optional tiles. |
+| [Preview](assets/masters/preview.png) | [GitHub social preview](assets/social-preview.png) and [first Store screenshot](assets/store-preview.png). Use `-StorePreviewOnly` to export just the latter. |
+| [Hero](assets/masters/hero.png) and [poster](assets/masters/poster.png) | [Windows and Xbox banner](assets/store-hero.png) and [portrait poster](assets/store-poster.png). |
+| [Speaker](assets/speaker-flyout.png), [microphone](assets/microphone-flyout.png), [device selection](assets/microphone-roles.png) and [camera](assets/camera-flyout.png) | Finished 1920 × 1080 promotional panels with generic device names and replacement backgrounds. Replace directly when the UI changes. |
 | `CmdPalAvControls/CmdPalAvControls/Assets/Controls/` | Runtime artwork. The Dock uses paired light and dark SVGs. Camera and mute flyout glyphs reuse these sources. Keep the Fluent licence with them. |
 | `assets/flyout/` | Fluent glyphs unique to the flyouts and the custom pressed background. The exporter derives both themes and renders at twice the display size. |
 
 Run `./assets/Export-Flyouts.ps1` for the flyouts alone. The full artwork export also runs this step. Add new icons to the appropriate source map in that script and to the required assets in `CmdPalAvControls/Check-Package.ps1`. Review the generated PNGs alongside their sources.
+
+The generated preview and poster embed the icon. Refresh these masters separately when the design changes. Keep the screenshot order in [the listing](store/listing.json). The [Dock capture](assets/dock-controls.png) is a reference for the preview, too small for a Store screenshot.
 
 Windows selects package logo variants by scale or target size. The Gallery PNG and the 150 px and 300 px Store tiles are copies of matching package images. The root copies keep upload files together and stay outside the MSIX.
 

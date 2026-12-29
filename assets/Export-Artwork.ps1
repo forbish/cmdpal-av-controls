@@ -3,26 +3,25 @@ param([switch]$StorePreviewOnly)
 
 $ErrorActionPreference = 'Stop'
 $magick = (Get-Command magick.exe -ErrorAction Stop).Source
-$source = Join-Path $PSScriptRoot 'ExtensionIcon.svg'
+$source = Join-Path $PSScriptRoot 'masters/icon.png'
 $packageAssets = Join-Path $PSScriptRoot '../CmdPalAvControls/CmdPalAvControls/Assets'
 
-function Export-StorePreview {
-    # Preserve the 2:1 composition while meeting the Store desktop height requirement.
-    $storePreview = Join-Path $PSScriptRoot 'store-preview.png'
-    & $magick (Join-Path $PSScriptRoot 'social-preview.png') -resize 1536x768 -strip "PNG24:$storePreview"
-    if ($LASTEXITCODE) { throw "Could not render $storePreview" }
+function Export-Banner($master, $name, $size) {
+    $path = Join-Path $PSScriptRoot "$name.png"
+    & $magick (Join-Path $PSScriptRoot "masters/$master.png") -resize "$size^" -gravity center -extent $size -strip "PNG24:$path"
+    if ($LASTEXITCODE) { throw "Could not render $path" }
 }
 
-if ($StorePreviewOnly) {
-    Export-StorePreview
-    return
-}
+Export-Banner preview store-preview 1536x768
+if ($StorePreviewOnly) { return }
 
+Export-Banner preview social-preview 1280x640
+Export-Banner hero store-hero 1920x1080
+Export-Banner poster store-poster 1440x2160
 & (Join-Path $PSScriptRoot 'Export-Flyouts.ps1')
 
 function Export-Icon($path, $width, $height = $width, $iconSize = [Math]::Min($width, $height)) {
-    $density = [Math]::Max(384, [Math]::Ceiling($iconSize * 96 / 256))
-    & $magick -background none -density $density "RSVG:$source" -resize "${iconSize}x${iconSize}" `
+    & $magick $source -background none -resize "${iconSize}x${iconSize}" `
         -gravity center -extent "${width}x${height}" -strip "PNG32:$path"
     if ($LASTEXITCODE) { throw "Could not render $path" }
 }
@@ -48,20 +47,3 @@ foreach ($size in 16, 24, 32, 48, 256) {
 Copy-Item -LiteralPath (Join-Path $packageAssets 'Square44x44Logo.targetsize-256_altform-unplated.png') -Destination (Join-Path $PSScriptRoot 'ExtensionIcon.png')
 Copy-Item -LiteralPath (Join-Path $packageAssets 'Square150x150Logo.scale-100.png') -Destination (Join-Path $PSScriptRoot 'store-tile-150.png')
 Copy-Item -LiteralPath (Join-Path $packageAssets 'Square150x150Logo.scale-200.png') -Destination (Join-Path $PSScriptRoot 'store-tile-300.png')
-
-$ui = Join-Path $PSScriptRoot 'dock-controls.png'
-# CC0 photo by Jesiane, cropped from https://commons.wikimedia.org/wiki/File:Ile_des_pins_new_caledonia.jpg
-$backdrop = Join-Path $PSScriptRoot 'social-backdrop.jpg'
-$preview = Join-Path $PSScriptRoot 'social-preview.png'
-$regular = (Join-Path $env:WINDIR 'Fonts/segoeui.ttf').Replace('\', '/')
-$bold = (Join-Path $env:WINDIR 'Fonts/segoeuib.ttf').Replace('\', '/')
-& $magick $backdrop -fill '#101b2a' -colorize 72% `
-    -fill '#000000' -draw 'roundrectangle 90,155 420,485 48,48' `
-    '(' -background none -density 200 "RSVG:$source" -resize 270x270 ')' -geometry +120+185 -composite `
-    -density 72 -font $bold -fill '#f6f8fa' -pointsize 72 -annotate +493+287 'Audio and' -annotate +493+371 'Video Controls' `
-    -font $regular -fill '#becbd7' -pointsize 30 -annotate +497+210 'POWERTOYS COMMAND PALETTE DOCK' `
-    '(' $ui -colorspace Gray -colorspace sRGB -level '20%,100%' -resize '420x48!' `
-        '(' -size 420x48 xc:black -fill white -draw 'roundrectangle 0,0 419,47 8,8' ')' `
-        -alpha off -compose CopyOpacity -composite ')' -geometry +498+416 -compose Over -composite -depth 8 -strip $preview
-if ($LASTEXITCODE) { throw "Could not render $preview" }
-Export-StorePreview

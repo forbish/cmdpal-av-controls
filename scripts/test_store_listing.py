@@ -40,9 +40,14 @@ class StoreListingTests(unittest.TestCase):
     def test_invalid_screenshots(self):
         art = json.loads((listing["ROOT"] / "store/listing.json").read_text(encoding="utf-8"))["artwork"]
         for shots in ([], ["assets/dock-controls.png"], ["assets/speaker-flyout.png"] * 2,
-                      ["assets/social-preview.png"], ["assets/ExtensionIcon.svg"], ["missing.png"] * 11):
+                      ["assets/social-preview.png"], ["assets/flyout/mute-pressed.svg"], ["missing.png"] * 11):
             with self.subTest(shots=shots), self.assertRaises(ValueError):
                 listing["check_artwork"]({**art, "screenshots": shots})
+
+    def test_poster_requires_portrait_dimensions(self):
+        art = listing["read_source"]()["artwork"]
+        with self.assertRaisesRegex(ValueError, "Invalid Store dimensions"):
+            listing["check_artwork"]({**art, "posterArt": "assets/speaker-flyout.png"})
 
     def test_customer_notes(self):
         body = """### What's Changed
