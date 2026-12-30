@@ -200,8 +200,10 @@ class Qualification(unittest.TestCase):
     def evaluate(self, authors="99", adoption=False):
         def git(command, *args):
             if command == "rev-parse":
-                return TREE if args[0].endswith("^{tree}") else BASE
+                return TREE if args[0].endswith("^{tree}") else (BASE if adoption else PREVIOUS)
             if command == "rev-list":
+                if "--reverse" in args:
+                    return BASE if adoption else ""
                 return BASE + " " + release.ROLLOUT_PARENT
             if command == "diff" and args[-1] == BASE:
                 return "\n".join(self.adoption_files)
@@ -259,7 +261,8 @@ class Qualification(unittest.TestCase):
                 return "\n".join(pending) if args[-1] == BASE else "CHANGELOG.md\nassets/store-preview.png"
             self.fail(command)
 
-        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git):
+        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git), \
+                patch.object(release, "rollout", return_value=[]):
             self.assertEqual(len(release.product_evidence(PREVIOUS, SOURCE)), 64)
             pending.add(release.SDK)
             with self.assertRaisesRegex(ValueError, "earlier product"):
@@ -271,16 +274,16 @@ class Qualification(unittest.TestCase):
 
     def test_first_patch_only_reconciles_signed_adoption(self):
         self.adoption_files = set(release.ROLLOUT_FILES)
-        repo = dict(full_name=release.REPO)
+        repo = dict(full_name=release.REPO, id=1492858590)
         self.responses[f"commits/{BASE}/pulls"] = [dict(merged_at="now", merge_commit_sha=BASE,
-            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="feat/reviewed-release-choice", repo=repo))]
+            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="fix/ci-pin-interval", repo=repo))]
         self.responses[f"commits/{BASE}"] = dict(sha=BASE, commit=dict(
             verification=dict(verified=True), tree=dict(sha=TREE)))
         self.assertNotEqual(self.evaluate(adoption=True), self.evaluate())
-        self.adoption_files.remove(".github/contractor.json5")
+        self.adoption_files.remove("DEVELOPERS.md")
         with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
             self.evaluate(adoption=True)
-        self.adoption_files.add(".github/contractor.json5")
+        self.adoption_files.add("DEVELOPERS.md")
         self.adoption_files.add("global.json")
         with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
             self.evaluate(adoption=True)
@@ -289,3 +292,30 @@ class Qualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tested rollout"):
             self.evaluate(adoption=True)
         self.assertTrue(self.evaluate())
+
+    def test_intervening_contractor_pin_on_later_release(self):
+        old = f"        uses: forbish/contractor@{PREVIOUS} # v1.0.26"
+        new = f"        uses: forbish/contractor@{ORIGINAL} # v1.0.27"
+        self.responses[f"commits/{SOURCE}/pulls"] = [self.pr]
+        self.pr["user"]["id"] = release.EVIDENCE["RENOVATE"]
+        upstream = dict(sha=ORIGINAL, commit=dict(verification=dict(verified=True)))
+        def git(cmd, *args):
+            if cmd == "rev-list":
+                return SOURCE if "--reverse" in args else SOURCE + " " + BASE
+            if cmd == "rev-parse":
+                return TREE if args[0].endswith("^{tree}") else SOURCE
+            if cmd == "diff":
+                return release.CONTRACTOR
+            return old if args[0].startswith(BASE) else new
+
+        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git), \
+                patch.dict(release.store.GATE, require_checks=lambda *args: None, gh_json=lambda path: upstream):
+            self.assertEqual(release.rollout(BASE, HEAD), [dict(merge=SOURCE, head=HEAD, tree=TREE)])
+            with self.assertRaises(ValueError):
+                release.check_pin(old, new + "\npermissions: write-all")
+            upstream["sha"] = PREVIOUS
+            with self.assertRaisesRegex(ValueError, "revision mismatch"):
+                release.rollout(BASE, HEAD)
+            self.pr["user"]["id"] = 42
+            with self.assertRaisesRegex(ValueError, "Expected Renovate"):
+                release.rollout(BASE, HEAD)

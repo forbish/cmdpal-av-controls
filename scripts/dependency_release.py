@@ -51,38 +51,59 @@ def changes(previous, current):
             if old.get((target, name)) != new.get((target, name))]
 
 
-# The #56 squash pins the reviewed delivery-only history back to v1.1.1.
+# Signed #57 includes the reviewed control-only interval after v1.1.1.
 ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
-ROLLOUT_PARENT = "a6d7a05d6f9a098504ec617c12bda21890073ce4"
-ROLLOUT_FILES = {
+ROLLOUT_PARENT = "a6287c4d116f3fdaf15490dfa974b88f8ab98aae"
+ROLLOUT_FILES = {"DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py"}
+CONTROL_FILES = ROLLOUT_FILES | {
     ".github/contractor.json5", ".github/scripts/release-choice.py",
     ".github/workflows/build.yml", ".github/workflows/dependency-release.yml",
-    "DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py",
 }
+CONTRACTOR = ".github/workflows/contractor-check.yml"
+PIN = re.compile(r"^        uses: forbish/contractor@([a-f0-9]{40}) # v(1\.\d+\.\d+)$", re.M)
+
+
+def check_pin(before, after):
+    old, = PIN.finditer(before)
+    new, = PIN.finditer(after)
+    require(before[:old.start()] + new[0] + before[old.end():] == after and old[1] != new[1]
+            and tuple(map(int, old[2].split("."))) < tuple(map(int, new[2].split("."))),
+            "Expected only a compatible Contractor pin update")
+    release = store.GATE["gh_json"](f"repos/forbish/contractor/commits/v{new[2]}")
+    require(release["sha"] == new[1] and release["commit"]["verification"]["verified"] is True,
+            "Contractor release revision mismatch")
 
 
 def rollout(previous, source):
-    if previous != ROLLOUT_TAG:
-        return None
-    anchor = git("rev-parse", source + "^").strip()
-    if anchor == previous:
-        return None
-    require(git("rev-list", "--parents", "-1", anchor).split() == [anchor, ROLLOUT_PARENT],
-            "Reconcile changes outside the reviewed rollout")
-    require(set(git("diff", "--name-only", ROLLOUT_PARENT, anchor).splitlines()) == ROLLOUT_FILES,
-            "Unexpected adoption files")
-    pr, = [p for p in github(f"commits/{anchor}/pulls") if p["merge_commit_sha"] == anchor and p["merged_at"]]
-    commit = github(f"commits/{anchor}")
-    tree = git("rev-parse", anchor + "^{tree}").strip()
-    require(pr["head"]["ref"] == "feat/reviewed-release-choice" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
-            and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == REPO
-            and pr["merge_commit_sha"] == commit["sha"] == anchor
-            and commit["commit"]["verification"]["verified"] is True
-            and commit["commit"]["tree"]["sha"] == tree
-            and github(f"commits/{pr['head']['sha']}")["commit"]["tree"]["sha"] == tree,
-            "Expected the signed, tested rollout squash")
-    store.GATE["require_checks"](REPO, anchor, store.GATE["release_checks"](), 15368)
-    return dict(merge=anchor, head=pr["head"]["sha"], tree=tree)
+    initial = previous == ROLLOUT_TAG
+    parent = ROLLOUT_PARENT if initial else previous
+    end = git("rev-parse", source + "^").strip()
+    interval = git("rev-list", "--first-parent", "--reverse", f"{parent}..{end}").split()
+    evidence = []
+    for sha in interval:
+        require(git("rev-list", "--parents", "-1", sha).split() == [sha, parent],
+                "Reconcile changes outside the reviewed rollout")
+        files = changed(parent, sha)
+        pr, = [p for p in github(f"commits/{sha}/pulls") if p["merge_commit_sha"] == sha and p["merged_at"]]
+        head = EVIDENCE["same_project"](pr, 1492858590, "main")
+        commit = github(f"commits/{sha}")
+        tree = git("rev-parse", sha + "^{tree}").strip()
+        require(pr["base"]["sha"] == parent and commit["sha"] == sha
+                and commit["commit"]["verification"]["verified"] is True
+                and commit["commit"]["tree"]["sha"] == github(f"commits/{head}")["commit"]["tree"]["sha"] == tree,
+                "Expected the signed, tested rollout squash")
+        if files == {CONTRACTOR}:
+            require(pr["user"]["id"] == EVIDENCE["RENOVATE"], "Expected Renovate CI update")
+            check_pin(reader(parent)(CONTRACTOR), reader(sha)(CONTRACTOR))
+        else:
+            require(initial and files == ROLLOUT_FILES and pr["head"]["ref"] == "fix/ci-pin-interval",
+                    "Unexpected adoption files")
+            initial = False
+        store.GATE["require_checks"](REPO, sha, store.GATE["release_checks"](), 15368)
+        evidence.append(dict(merge=sha, head=head, tree=tree))
+        parent = sha
+    require(not initial and parent == end, "Missing adoption or incomplete interval")
+    return evidence
 
 
 def qualify(previous, source):
@@ -199,7 +220,7 @@ def check_pr(base, source):
         return  # Direct or repaired updates must pass the independent evidence check on merge.
     if product or LOG in files:
         require(product and not files & DEPENDENCIES, "Separate product and dependency changes")
-        require(not files & ROLLOUT_FILES, "Separate product and release control changes")
+        require(not files & CONTROL_FILES, "Separate product and release control changes")
         render(current, before, tag, product=True)
 
 
@@ -211,7 +232,7 @@ def product_evidence(previous, source):
     require(not (pending & (DEPENDENCIES | {LOG}) or product_files(pending, reader(parent))),
             "Reconcile earlier product changes")
     files = changed(parent, source)
-    require(product_files(files, reader(source)) and not files & (DEPENDENCIES | ROLLOUT_FILES), "Expected a separate product change")
+    require(product_files(files, reader(source)) and not files & (DEPENDENCIES | CONTROL_FILES), "Expected a separate product change")
     pr, = [p for p in github(f"commits/{source}/pulls") if p["merged_at"] and p["merge_commit_sha"] == source]
     head = EVIDENCE["same_project"](pr, 1492858590, "main")
     commit = github(f"commits/{source}")
