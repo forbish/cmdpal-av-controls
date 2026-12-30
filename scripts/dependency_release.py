@@ -49,8 +49,43 @@ def changes(previous, current):
             if old.get((target, name)) != new.get((target, name))]
 
 
+# The #51 commit pins the reviewed #48, #49 and #51 history back to v1.1.1.
+ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
+ROLLOUT_PARENT = "34b4c7cd3ec26deac84f19c5c3a1f2bdf7cf42fe"
+ROLLOUT_FILES = {
+    ".github/scripts/dependency-evidence.py", ".github/workflows/dependency-release.yml",
+    "DEVELOPERS.md", "scripts/dependency_release.py", "scripts/store_candidate.py",
+    "scripts/test_store_dependencies.py",
+}
+
+
+def rollout(previous, source):
+    if previous != ROLLOUT_TAG:
+        return None
+    anchor = git("rev-parse", source + "^").strip()
+    if anchor == previous:
+        return None
+    require(git("rev-list", "--parents", "-1", anchor).split() == [anchor, ROLLOUT_PARENT],
+            "Reconcile changes outside the reviewed rollout")
+    require(set(git("diff", "--name-only", ROLLOUT_PARENT, anchor).splitlines()) == ROLLOUT_FILES,
+            "Unexpected adoption files")
+    pr = github("pulls/50")
+    commit = github(f"commits/{anchor}")
+    tree = git("rev-parse", anchor + "^{tree}").strip()
+    require(pr["merged_at"] and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
+            and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == REPO
+            and pr["merge_commit_sha"] == commit["sha"] == anchor
+            and commit["commit"]["verification"]["verified"] is True
+            and commit["commit"]["tree"]["sha"] == tree
+            and github(f"commits/{pr['head']['sha']}")["commit"]["tree"]["sha"] == tree,
+            "Expected the signed, tested #50 squash")
+    store.GATE["require_checks"](REPO, anchor, store.GATE["release_checks"](), 15368)
+    return dict(merge=anchor, head=pr["head"]["sha"], tree=tree)
+
+
 def qualify(previous, source):
     files = set(git("diff", "--name-only", source + "^", source).splitlines())
+    baseline = rollout(previous, source)
     repairs = files - DEPENDENCIES
     require(all(re.fullmatch(r"CmdPalAvControls/CmdPalAvControls/((Devices|Pages)/[^/]+|CmdPalAvControlsCommandsProvider)\.cs", p) for p in repairs),
             "Unexpected dependency repair files")
@@ -59,7 +94,10 @@ def qualify(previous, source):
         # The original Renovate head can be absent from a main-only checkout.
         if subprocess.run(["git", "cat-file", "-e", end + "^{commit}"], stderr=subprocess.DEVNULL).returncode:
             subprocess.run(["git", "fetch", "--no-tags", "origin", end], check=True)
-        paths = set(git("diff", "--name-only", start, end).splitlines())
+        # Only the full release interval may inherit the verified rollout.
+        # Read package versions from the actual previous release even here.
+        paths = files if baseline and (start, end) == (previous, source) else set(
+            git("diff", "--name-only", start, end).splitlines())
         require(paths <= DEPENDENCIES | repairs, "Reconcile unpublished files")
         def read(ref, path):
             return git("show", f"{ref}:{path}")
@@ -91,6 +129,7 @@ def qualify(previous, source):
                 and len(steps) == 1 and steps[0]["status"] == "completed" and steps[0]["conclusion"] == "success",
                 "Missing AV repair compatibility evidence")
     if result["verdict"] == "qualified":
+        result["rollout"] = baseline
         return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
 
 

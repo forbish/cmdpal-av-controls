@@ -141,8 +141,16 @@ class Qualification(unittest.TestCase):
         }
         self.files = [release.SDK]
 
-    def evaluate(self, authors="99"):
+    def evaluate(self, authors="99", adoption=False):
         def git(command, *args):
+            if command == "rev-parse":
+                return TREE if args[0].endswith("^{tree}") else BASE
+            if command == "rev-list":
+                return BASE + " " + release.ROLLOUT_PARENT
+            if command == "diff" and args[-1] == BASE:
+                return "\n".join(self.adoption_files)
+            if command == "diff" and args[-2] == PREVIOUS and adoption:
+                return "\n".join(self.files + list(self.adoption_files))
             if command == "diff":
                 return "\n".join(self.files if args[-1] == SOURCE else [release.SDK])
             ref, path = args[0].split(":")
@@ -153,6 +161,8 @@ class Qualification(unittest.TestCase):
 
         with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git), \
                 patch.object(release.subprocess, "run", return_value=type("Result", (), {"returncode": 0})), \
+                patch.object(release, "ROLLOUT_TAG", PREVIOUS if adoption else release.ROLLOUT_TAG), \
+                patch.dict(release.store.GATE, require_checks=lambda *args: None), \
                 patch.dict(os.environ, REPAIR_AUTHORS=authors):
             return release.qualify(PREVIOUS, SOURCE)
 
@@ -176,3 +186,20 @@ class Qualification(unittest.TestCase):
         self.responses[f"commits/{ORIGINAL}"]["commit"]["verification"]["verified"] = False
         with self.assertRaisesRegex(ValueError, "Unverified original"):
             self.evaluate()
+
+    def test_first_patch_only_reconciles_signed_adoption(self):
+        self.adoption_files = set(release.ROLLOUT_FILES)
+        repo = dict(full_name=release.REPO)
+        self.responses["pulls/50"] = dict(merged_at="now", merge_commit_sha=BASE,
+            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, repo=repo))
+        self.responses[f"commits/{BASE}"] = dict(sha=BASE, commit=dict(
+            verification=dict(verified=True), tree=dict(sha=TREE)))
+        self.assertNotEqual(self.evaluate(adoption=True), self.evaluate())
+        self.adoption_files.add("global.json")
+        with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
+            self.evaluate(adoption=True)
+        self.adoption_files.remove("global.json")
+        self.responses[f"commits/{BASE}"]["commit"]["tree"]["sha"] = ORIGINAL
+        with self.assertRaisesRegex(ValueError, "tested #50"):
+            self.evaluate(adoption=True)
+        self.assertTrue(self.evaluate())
