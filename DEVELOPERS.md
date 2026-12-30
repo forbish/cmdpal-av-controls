@@ -69,6 +69,19 @@ In Partner Center, verify that the listing states the Windows 11 and PowerToys C
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
+## Dependency patches
+
+After a Renovate PR changes the shipping lockfile or .NET SDK on main, the [patch workflow](.github/workflows/dependency-release.yml) compares versions with the latest immutable release. It prepares a signed, squash-automerge PR containing only the patch manifest and numbered changelog. Store notes come from that entry. CI-only changes do not ship an app. Major changes need review by the Scheduled PR Engineer before merge.
+
+Enable only after the previous release has shipped. Use two private Apps installed on this repository alone. In each main-only environment disable administrator bypass, set the variable `RELEASE_CLIENT_ID` and supply the environment secret `RELEASE_PRIVATE_KEY`.
+
+- `release-pr` uses Contents and Pull requests write with no ruleset exemptions.
+- `release-tag` uses Contents write only. Make its App the sole actor allowed to create protected release tags. Keep updates and deletion blocked. Never exempt either App from main protection.
+
+Set repository variable `DEPENDENCY_RELEASE_BOT` to the release PR App login including `[bot]` last. The merged PR must match freshly generated files. All six checks and the Store candidate must pass on its exact commit before the Publisher creates the tag. The tag starts source publication and [Store delivery](#deliver-a-store-update).
+
+If main advances, an earlier version remains pending, or a generated branch already exists, reconcile the existing PR and release evidence before continuing. Leave ambiguous merges, missing checks and failed automation for the Scheduled PR Engineer. Never move a tag or automatically retry Store writes.
+
 ## Deliver a Store update
 
 [Store delivery](.github/workflows/store-delivery.yml) defaults to read-only preview. With `include_listing` enabled it replaces the en-US listing fields, release notes, five desktop screenshots in manifest order, square logo, poster, 300 px icon and widescreen promotional artwork. Other locales, image types, pricing and unrelated packages stay unchanged. Keep concurrent edits out of Partner Center.

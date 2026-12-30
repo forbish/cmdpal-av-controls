@@ -139,6 +139,12 @@ def release_inputs(run):
             and release["immutable"] is True and not release["assets"]
             and run["run_started_at"] <= release["published_at"] <= run["updated_at"],
             "Expected a new immutable stable source release")
+    build_id, artifact_id = build_ids(sha)
+    return dict(operation="tag-release", source_sha=sha, tag=tag, build_run_id=build_id,
+                artifact_id=artifact_id, include_listing=True)
+
+
+def build_ids(sha):
     for attempt in range(31):
         runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&per_page=100")
         require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
@@ -156,9 +162,7 @@ def release_inputs(run):
             if item["name"] == "cmdpal-av-controls-store-candidate" and not item["expired"]:
                 candidates.append((str(build["id"]), str(item["id"])))
     require(len(candidates) == 1, "Need one completed, unexpired candidate on the release commit")
-    build_id, artifact_id = candidates[0]
-    return dict(operation="tag-release", source_sha=sha, tag=tag, build_run_id=build_id,
-                artifact_id=artifact_id, include_listing=True)
+    return candidates[0]
 
 
 def prepare(inputs):
