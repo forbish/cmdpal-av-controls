@@ -80,7 +80,7 @@ Enable only after the previous release has shipped. Use two private Apps install
 
 The read-only [dependency verifier](.github/scripts/dependency-evidence.py) comes from [repo-template](https://github.com/forbish/repo-template/blob/e5872cf52b65151526039ccf71a25fedf31cbe4a/release/dependency-evidence.py). Set `DEPENDENCY_REPAIR_AUTHORS` to space-separated numeric GitHub IDs of trusted repair authors. With no IDs, only original Renovate PRs qualify. A replacement must use `pr-repair/<original-number>` and match the original dependency changes for every target. Repairs to linked AV sources must also pass the AV checks step. Unexpected changes since the last release require reconciliation.
 
-The first patch after v1.1.1 accepts only the reviewed history through #51 followed directly by the signed, tested #50 squash. Any intervening merge or changed adoption file set requires reconciliation. Later tags never use this exception.
+The first patch after v1.1.1 accepts only the reviewed history through #54 followed directly by the signed, tested `fix/verified-control-baseline` squash. Any intervening merge or changed adoption file set requires reconciliation. Later tags never use this exception.
 
 The release branch suffix binds the signed source, original PR head, workflow evidence and dependency changes. The tag job repeats verification on the metadata parent and stops on drift.
 

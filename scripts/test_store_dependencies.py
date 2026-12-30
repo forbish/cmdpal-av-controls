@@ -201,8 +201,8 @@ class Qualification(unittest.TestCase):
     def test_first_patch_only_reconciles_signed_adoption(self):
         self.adoption_files = set(release.ROLLOUT_FILES)
         repo = dict(full_name=release.REPO)
-        self.responses["pulls/50"] = dict(merged_at="now", merge_commit_sha=BASE,
-            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, repo=repo))
+        self.responses[f"commits/{BASE}/pulls"] = [dict(merged_at="now", merge_commit_sha=BASE,
+            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="fix/verified-control-baseline", repo=repo))]
         self.responses[f"commits/{BASE}"] = dict(sha=BASE, commit=dict(
             verification=dict(verified=True), tree=dict(sha=TREE)))
         self.assertNotEqual(self.evaluate(adoption=True), self.evaluate())
@@ -211,6 +211,6 @@ class Qualification(unittest.TestCase):
             self.evaluate(adoption=True)
         self.adoption_files.remove("global.json")
         self.responses[f"commits/{BASE}"]["commit"]["tree"]["sha"] = ORIGINAL
-        with self.assertRaisesRegex(ValueError, "tested #50"):
+        with self.assertRaisesRegex(ValueError, "tested rollout"):
             self.evaluate(adoption=True)
         self.assertTrue(self.evaluate())
