@@ -56,7 +56,7 @@ def blob(method, url, data=None):
             and u.query and not u.fragment, "Invalid upload destination")
     headers = {"x-ms-version": "2021-12-02"}
     if method == "PUT":
-        headers.update({"x-ms-blob-type": "BlockBlob", "Content-Type": "application/zip"})
+        headers.update({"If-None-Match": "*", "x-ms-blob-type": "BlockBlob", "Content-Type": "application/zip"})
     return request(u.netloc, method, u.path + "?" + u.query, headers, data)
 
 
@@ -143,23 +143,42 @@ def inherited_settings(doc):
     return result
 
 
+def compare_draft(doc, expected, packages):
+    actual, wanted = map(deepcopy, (inherited_settings(doc), inherited_settings(expected)))
+    # Account tier access has no bearing on a free listing. Compare all actual prices.
+    for settings_copy in (actual, wanted):
+        pricing = settings_copy["pricing"]
+        if pricing.get("priceId") == "Free" and isinstance(pricing.get("isAdvancedPricingModel"), bool):
+            pricing.pop("isAdvancedPricingModel")
+        for listing in settings_copy["listings"].values():
+            require(isinstance(listing, dict), "Invalid listing")
+            # Partner Center interleaves roles. Stable sorting preserves screenshot order.
+            images = listing.get("baseListing", {}).get("images", [])
+            images.sort(key=lambda image: (image["imageType"], image["fileStatus"]))
+    for locale, listing in wanted["listings"].items():
+        images = listing.get("baseListing", {}).get("images", [])
+        received = actual["listings"].get(locale, {}).get("baseListing", {}).get("images", [])
+        for a, e in zip(received, images):
+            if e["fileStatus"] == "PendingUpload" and "id" not in e:
+                a.pop("id", None)
+    differences = draft_differences(wanted, actual)
+    received = sorted(deepcopy(doc["applicationPackages"]), key=lambda p: p["fileName"])
+    requested = sorted(deepcopy(packages), key=lambda p: p["fileName"])
+    for a, e in zip(received, requested):
+        if e["fileStatus"] == "PendingDelete":
+            # The retiring package stays bound by filename, ID, version and deletion status.
+            a.pop("targetPlatform", None)
+            e.pop("targetPlatform", None)
+        if e["fileStatus"] == "PendingUpload":
+            for key in ("capabilities", "languages", "targetDeviceFamilies"):
+                if key not in e and a.get(key) in (None, []):
+                    a.pop(key, None)
+    return differences + draft_differences(requested, received, "/applicationPackages")
+
+
 def verify_draft(doc, published, packages):
-    doc = deepcopy(doc)
-    for locale, listing in published["listings"].items():
-        wanted = listing.get("baseListing", {}).get("images", [])
-        actual = doc["listings"].get(locale, {}).get("baseListing", {}).get("images", [])
-        for received, expected in zip(actual, wanted):
-            if expected["fileStatus"] == "PendingUpload" and "id" not in expected:
-                received.pop("id", None)
     require(doc["status"] == "PendingCommit" and not doc.get("statusDetails", {}).get("errors")
-            and inherited_settings(doc) == inherited_settings(published), "Draft is unavailable or metadata changed")
-    actual = sorted(doc["applicationPackages"], key=lambda p: p["fileName"])
-    expected = sorted(packages, key=lambda p: p["fileName"])
-    require(len(actual) == len(expected), "Package count changed")
-    for a, e in zip(actual, expected):
-        # Partner Center may populate additional derived fields for a new upload.
-        require(a == e or (e["fileStatus"] == "PendingUpload" and all(a.get(k) == v for k, v in e.items())),
-                "Unexpected package changes")
+            and not compare_draft(doc, published, packages), "Draft is unavailable or metadata changed")
 
 
 def add_listing(expected, plan, archive, version):
@@ -222,9 +241,14 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
                 if details.get("listing"):
                     with ZipFile(io.BytesIO(), "w") as archive:
                         add_listing(expected, details["listing"], archive, details["version"])
-            receipt["differences"] = draft_differences(inherited_settings(expected), inherited_settings(doc))
-            receipt["differences"] += draft_differences(expected["applicationPackages"],
-                                                        doc["applicationPackages"], "/applicationPackages")
+            receipt["differences"] = compare_draft(doc, expected, expected["applicationPackages"])
+            receipt["free"] = doc["pricing"].get("priceId") == "Free"
+            if details.get("listing"):
+                order = {details["version"] + "-" + item["digest"] + ".png": i
+                         for i, item in enumerate(details["listing"]["images"])}
+                receipt["image_order"] = [order.get(image["fileName"]) for listing in doc["listings"].values()
+                                          for image in listing.get("baseListing", {}).get("images", [])
+                                          if image["fileStatus"] == "PendingUpload"]
             receipt["errors"] = bool(doc.get("statusDetails", {}).get("errors"))
         save(dict(receipt, inspected=sid or published_id, evidence=evidence, status=doc["status"],
                   mode=doc.get("targetPublishMode"), packages=packages))
@@ -244,8 +268,9 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
         if details.get("listing"):
             add_listing(expected, details["listing"], archive, details["version"])
     data = buffer.getvalue()
+    updated = operation == "release" and stage and stage["status"] == "UpdateRequested"
     if operation == "release" and stage:
-        require(pending and stage == dict(receipt, status="Created") and published["status"] == "Published",
+        require(pending and stage == dict(receipt, status="UpdateRequested" if updated else "Created") and published["status"] == "Published",
                 "Expected the original untouched release draft")
         draft, evidence = reconcile(api, pending, details)
         require(evidence == "Pending" and draft["targetPublishMode"] in (mode, published["targetPublishMode"])
@@ -263,14 +288,14 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
         save(dict(receipt, status="Created"))
         require(state(api) == (published_id, pending), "Draft changed during creation")
         draft = submission(api, pending)
-    if creating:
+    if creating and not updated:
         verify_draft(draft, published, published["applicationPackages"])
         draft.update(applicationPackages=packages, listings=expected["listings"], targetPublishMode=mode)
         draft.pop("targetPublishDate", None)
         draft.pop("fileUploadUrl", None)
         save(dict(receipt, status="UpdateRequested"))
         api("PUT", SUB + pending, draft)
-    else:
+    elif not creating:
         require(pending and stage == dict(receipt, operation="stage", status="UploadVerified"),
                 "Stage receipt differs from this candidate or pending draft")
 
@@ -345,7 +370,7 @@ def main():
                 details["replace"] = stage["candidate"]["replace"]
         require((stage["operation"] == "stage" or
                  (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify"))
-                 or (operation == "release" and stage["operation"] == "release" and stage["status"] == "Created"))
+                 or (operation == "release" and stage["operation"] == "release" and stage["status"] in ("Created", "UpdateRequested")))
                 and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
     if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):
