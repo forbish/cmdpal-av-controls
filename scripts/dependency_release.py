@@ -50,14 +50,10 @@ def changes(previous, current):
             if old.get((target, name)) != new.get((target, name))]
 
 
-# The #51 commit pins the reviewed #48, #49 and #51 history back to v1.1.1.
+# The #54 squash pins the reviewed delivery-only history back to v1.1.1.
 ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
-ROLLOUT_PARENT = "34b4c7cd3ec26deac84f19c5c3a1f2bdf7cf42fe"
-ROLLOUT_FILES = {
-    ".github/scripts/dependency-evidence.py", ".github/workflows/dependency-release.yml",
-    "DEVELOPERS.md", "scripts/dependency_release.py", "scripts/store_candidate.py",
-    "scripts/test_store_dependencies.py",
-}
+ROLLOUT_PARENT = "b5219f77fb7da942dfea987169777c07273ff460"
+ROLLOUT_FILES = {"DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py"}
 
 
 def rollout(previous, source):
@@ -70,16 +66,16 @@ def rollout(previous, source):
             "Reconcile changes outside the reviewed rollout")
     require(set(git("diff", "--name-only", ROLLOUT_PARENT, anchor).splitlines()) == ROLLOUT_FILES,
             "Unexpected adoption files")
-    pr = github("pulls/50")
+    pr, = [p for p in github(f"commits/{anchor}/pulls") if p["merge_commit_sha"] == anchor and p["merged_at"]]
     commit = github(f"commits/{anchor}")
     tree = git("rev-parse", anchor + "^{tree}").strip()
-    require(pr["merged_at"] and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
+    require(pr["head"]["ref"] == "fix/verified-control-baseline" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
             and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == REPO
             and pr["merge_commit_sha"] == commit["sha"] == anchor
             and commit["commit"]["verification"]["verified"] is True
             and commit["commit"]["tree"]["sha"] == tree
             and github(f"commits/{pr['head']['sha']}")["commit"]["tree"]["sha"] == tree,
-            "Expected the signed, tested #50 squash")
+            "Expected the signed, tested rollout squash")
     store.GATE["require_checks"](REPO, anchor, store.GATE["release_checks"](), 15368)
     return dict(merge=anchor, head=pr["head"]["sha"], tree=tree)
 
