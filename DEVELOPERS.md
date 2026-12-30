@@ -37,7 +37,7 @@ Run `./assets/Export-Artwork.ps1` on Windows with ImageMagick and librsvg. A sec
 | [Icon](assets/masters/icon.png) | All package logos, splash screen, [Gallery icon](assets/ExtensionIcon.png), Store box art and optional tiles. |
 | [Preview](assets/masters/preview.png) | [GitHub social preview](assets/social-preview.png) and [first Store screenshot](assets/store-preview.png). Use `-StorePreviewOnly` to export just the latter. |
 | [Hero](assets/masters/hero.png) and [poster](assets/masters/poster.png) | [Windows and Xbox banner](assets/store-hero.png) and [portrait poster](assets/store-poster.png). |
-| [Speaker](assets/speaker-flyout.png), [microphone](assets/microphone-flyout.png), [device selection](assets/microphone-roles.png) and [camera](assets/camera-flyout.png) | Finished 1920 × 1080 promotional panels with generic device names and replacement backgrounds. Replace directly when the UI changes. |
+| [Speaker](assets/speaker-flyout.png), [microphone](assets/microphone-flyout.png), [device selection](assets/microphone-roles.png) and [camera](assets/camera-flyout.png) | Finished 1920 Ã— 1080 promotional panels with generic device names and replacement backgrounds. Replace directly when the UI changes. |
 | `CmdPalAvControls/CmdPalAvControls/Assets/Controls/` | Runtime artwork. The Dock uses paired light and dark SVGs. Camera and mute flyout glyphs reuse these sources. Keep the Fluent licence with them. |
 | `assets/flyout/` | Fluent glyphs unique to the flyouts and the custom pressed background. The exporter derives both themes and renders at twice the display size. |
 
@@ -53,7 +53,7 @@ Set `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` f
 
 Both build workflows restore from the checked-in NuGet lockfiles using nuget.org. Restore audits direct and transitive dependencies. Store builds fail on high or critical findings, or if NuGet cannot fetch advisory data. For dependency or SDK changes, regenerate the affected lockfiles with `dotnet restore --force-evaluate` from the solution directory before committing.
 
-For a Store update, wait for the merged commit's Windows build and artifact verification to pass. Tag that commit with the three-part changelog version, for example `v1.0.0` for MSIX `1.0.0.0`. Before submitting, confirm the candidate's recorded commit matches the tag and verify its SHA-256. If `main` has advanced, build locally from a clean checkout of the tag.
+For normal updates, follow [automatic releases](#automatic-releases). For recovery, verify the candidate commit and SHA-256 against the original tag before taking any action.
 
 ### Listing and release notes
 
@@ -69,9 +69,21 @@ In Partner Center, verify that the listing states the Windows 11 and PowerToys C
 
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
-## Dependency patches
+## Automatic releases
 
-After a Renovate PR changes the shipping lockfile or .NET SDK on main, the [patch workflow](.github/workflows/dependency-release.yml) compares versions with the latest immutable release. It prepares a signed, squash-automerge PR containing only the patch manifest and numbered changelog. Store notes come from that entry. CI-only changes do not ship an app. Major changes need review by the Scheduled PR Engineer before merge.
+For a product change, put exactly one of `Release: patch`, `Release: minor` or `Release: major` on the first nonblank line under `## [Unreleased]` in CHANGELOG.md. Use patch for fixes and artwork, minor for compatible features and major for breaking changes. For example:
+
+```markdown
+## [Unreleased]
+
+Release: patch
+
+- Refresh the Windows app icon.
+```
+
+Leave the manifest version and numbered history alone. The required Windows check previews the decision. After a protected squash, the [release workflow](.github/workflows/dependency-release.yml) verifies the tested tree, consumes the marker and prepares a two-file PR with the MSIX version and numbered notes. The marker never reaches the Store. Include plain customer-facing bullets or the writer supplies a short fallback. Keep release tooling, product changes and dependency updates in separate PRs.
+
+Verified shipping NuGet and SDK updates default to patch without a marker. The workflow generates notes from the resolved versions. CI-only changes do not ship an app. Major dependency changes need compatibility review by the Scheduled PR Engineer before merge.
 
 Enable only after the previous release has shipped. Use two private Apps installed on this repository alone. In each main-only environment disable administrator bypass, set the variable `RELEASE_CLIENT_ID` and supply the environment secret `RELEASE_PRIVATE_KEY`.
 
@@ -80,7 +92,7 @@ Enable only after the previous release has shipped. Use two private Apps install
 
 The read-only [dependency verifier](.github/scripts/dependency-evidence.py) is managed by the [Contractor release contract](.github/contractor.json5). Set `DEPENDENCY_REPAIR_AUTHORS` to space-separated numeric GitHub IDs of trusted repair authors. With no IDs, only original Renovate PRs qualify. A replacement must use `pr-repair/<original-number>` and match the original dependency changes for every target. Repairs to linked AV sources must also pass the AV checks step. Unexpected changes since the last release require reconciliation.
 
-The first patch after v1.1.1 accepts only the reviewed history through #55 followed directly by the signed, tested `chore/contractor-dependency-evidence` squash. Any intervening merge or changed adoption file set requires reconciliation. Later tags never use this exception.
+The first release after v1.1.1 accepts only the reviewed history through #56 followed directly by the signed, tested `feat/reviewed-release-choice` squash. Any intervening merge or changed adoption file set requires reconciliation. Later tags never use this exception.
 
 The release branch suffix binds the signed source, original PR head, workflow evidence and dependency changes. The tag job repeats verification on the metadata parent and stops on drift.
 
@@ -94,14 +106,14 @@ If main advances, an earlier version remains pending, or a generated branch alre
 
 ### One-time setup
 
-- Protect the `store-submission` GitHub environment before adding credentials. Restrict deployments to the protected `main` branch and disable admin bypass. The protected stable release tag authorizes publication without a second reviewer. Keep tag creation restricted to the release owner.
+- Protect the `store-submission` GitHub environment before adding credentials. Restrict deployments to the protected `main` branch and disable admin bypass. The protected stable release tag authorizes publication without a second reviewer. Restrict tag creation to the Publisher App once enabled.
 - Link a dedicated Entra application to Partner Center. Confirm the narrowest working product permissions before considering [account-wide roles](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/overview-of-roles-and-permissions-for-account-users).
 - Set environment variables `STORE_TENANT_ID` and `STORE_CLIENT_ID`, and secrets `STORE_CLIENT_SECRET` and `STORE_RECEIPT_KEY`. Generate the latter as 32 random bytes encoded as 64 hex digits. Retain it privately to decrypt receipts. Leave `STORE_ALLOWED_OPERATION` unset for preview only.
 - Run `python -B -m unittest discover -s scripts -p "test_store*.py"` offline. GnuPG enables the receipt round-trip test. Tests use synthetic data.
 
 ### Automatic delivery
 
-A manifest change on main builds a candidate. Wait for the build and all required checks to pass before pushing the protected stable version tag. With `STORE_ALLOWED_OPERATION=tag-release`, a successful first tag push run of the source workflow **and** the matching published stable GitHub release authorize Store delivery. This includes en-US copy and artwork, submits for certification and requests automatic publication. Ordinary merges, draft releases, manual source runs and reruns cannot initiate this path. An unset operation runs a read-only preview.
+A manifest change on main builds a candidate. The Publisher waits for that build and all required checks before creating the protected stable tag. With `STORE_ALLOWED_OPERATION=tag-release`, a successful first tag push run of the source workflow **and** the matching published stable GitHub release authorize Store delivery. This includes en-US copy and artwork, submits for certification and requests automatic publication. Ordinary merges, draft releases, manual source runs and reruns cannot initiate this path. An unset operation runs a read-only preview.
 
 Delivery uses the current main workflow and requires the tagged commit in its history, exactly one unexpired matching candidate, unchanged listing and image sources, one published Store package and no pending draft. Review the encrypted receipt on failure. Never push a replacement tag to retry. Confirm publication in Partner Center and verify the installed update separately.
 
@@ -123,7 +135,7 @@ Inspect the latest receipt and run preview with the same inputs and stage run ID
 
 ## Publish a GitHub source release
 
-After the merged commit passes Windows CI and CodeQL, create the protected
+After the metadata commit passes all checks, the Publisher creates the protected
 stable tag for the checked manifest and changelog version. A new tag push
 automatically publishes an immutable GitHub release with source archives and
 notes. The publisher reuses existing checks on the tagged commit.
@@ -165,8 +177,8 @@ For the supported colour/IR USB module (`VID_3277&PID_0059`), the extension subs
   The **Properties** cog opens the device's Windows settings, which may show a preview. Keep in mind that a second camera can take priority in the Dock while the flyout still shows the first camera's individual state.
 
 - **Microphone.** The pin follows the communications input for both percentage and mute, so keyboards that mute this role update the slash. When Windows reports no separate communications input, it follows the default input. If a lookup fails, two retries follow after 250 ms and a further second. During recovery, fresh volume and mute readings still apply to known endpoints. The diagnostic probe reports separate communications readings for either direction when the defaults differ.
-- **Speaker.** The pin follows the ordinary default output even when calls use a different device. The icon preserves the volume's wave count when muted. It shows zero waves at 0%, one wave at 1–49%, and two waves at 50–100%.
-- **Audio controls.** Select a row to open its role menu. **Set as default device** assigns both Windows audio roles for that direction. **Set as default communications device** changes only the communications role. When the roles differ, each has its own volume and mute controls. Each row's **Properties** cog opens that device's properties. **Open Sound Settings** opens the main Sound page. Ctrl+Enter opens Volume Mixer from the device list. Enter opens device properties from the role menu. The + and − buttons adjust the selected endpoint in two-percentage-point steps. The mute button keeps its volume-appropriate slashed icon and stays highlighted while muted. The monochrome flyout icons follow the Dock’s light or dark override, with the Windows theme as the fallback. Windows media keys still send ordinary system volume commands.
+- **Speaker.** The pin follows the ordinary default output even when calls use a different device. The icon preserves the volume's wave count when muted. It shows zero waves at 0%, one wave at 1â€“49%, and two waves at 50â€“100%.
+- **Audio controls.** Select a row to open its role menu. **Set as default device** assigns both Windows audio roles for that direction. **Set as default communications device** changes only the communications role. When the roles differ, each has its own volume and mute controls. Each row's **Properties** cog opens that device's properties. **Open Sound Settings** opens the main Sound page. Ctrl+Enter opens Volume Mixer from the device list. Enter opens device properties from the role menu. The + and âˆ’ buttons adjust the selected endpoint in two-percentage-point steps. The mute button keeps its volume-appropriate slashed icon and stays highlighted while muted. The monochrome flyout icons follow the Dockâ€™s light or dark override, with the Windows theme as the fallback. Windows media keys still send ordinary system volume commands.
 
 ## CI and releases
 

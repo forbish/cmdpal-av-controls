@@ -20,6 +20,51 @@ class DependencyTests(unittest.TestCase):
     def render(self):
         return release.render(self.current.__getitem__, self.base.__getitem__, "v1.1.1")
 
+    def test_product_choice(self):
+        for bump, version in (("patch", "1.1.2"), ("minor", "1.2.0"), ("major", "2.0.0")):
+            self.current[release.LOG] = self.base[release.LOG].replace(
+                "[Unreleased]", f"[Unreleased]\n\nRelease: {bump}\n\n- Refresh the icon.")
+            tag, files = release.render(self.current.get, self.base.get, "v1.1.1", product=True)
+            self.assertEqual(tag, "v" + version)
+            self.assertIn(f'Version="{version}.0"', files[release.MANIFEST])
+            self.assertNotIn("Release:", files[release.LOG])
+            self.assertIn("- Refresh the icon.", files[release.LOG])
+            release.CHANGELOG["check"](files[release.LOG], version)
+
+    def test_choice_requires_product_and_unchanged_history(self):
+        for marker in ("", "Release: micro", "Release: patch\nRelease: minor"):
+            self.current[release.LOG] = self.base[release.LOG].replace("[Unreleased]", "[Unreleased]\n\n" + marker)
+            with self.assertRaises(ValueError):
+                release.render(self.current.get, self.base.get, "v1.1.1", product=True)
+        self.current[release.LOG] = self.base[release.LOG].replace("[Unreleased]", "[Unreleased]\n\nRelease: patch")
+        with self.assertRaises(ValueError):
+            self.render()
+        self.current[release.LOG] = self.current[release.LOG].replace("First", "Edited")
+        with self.assertRaises(ValueError):
+            release.render(self.current.get, self.base.get, "v1.1.1", product=True)
+
+    def test_product_pr_and_metadata_replay(self):
+        listing = Path(__file__).resolve().parents[1] / "store/listing.json"
+        self.current["store/listing.json"] = listing.read_text(encoding="utf-8")
+        files = {"assets/store-preview.png", release.LOG}
+        self.current[release.LOG] = self.base[release.LOG].replace("[Unreleased]", "[Unreleased]\n\nRelease: minor")
+        _, metadata = release.render(self.current.get, self.base.get, "v1.1.1", product=True)
+        revisions = {"base": self.base, "source^": self.base, "source": self.current, "pr": metadata}
+        with patch.object(release, "reader", lambda ref: revisions[ref].__getitem__), \
+                patch.object(release, "changed", lambda a, b: set(metadata) if b == "pr" else files):
+            release.check_pr("base", "source")
+            release.check_pr("source", "pr")
+            metadata[release.LOG] += "drift"
+            with self.assertRaisesRegex(ValueError, "Unexpected release metadata"):
+                release.check_pr("source", "pr")
+            files.remove(release.LOG)
+            self.current[release.LOG] = self.base[release.LOG]
+            with self.assertRaisesRegex(ValueError, "start Unreleased"):
+                release.check_pr("base", "source")
+            files.clear()
+            files.add("README.md")
+            release.check_pr("base", "source")
+
     def test_patch(self):
         self.current[release.MANIFEST] = '<Package><!-- Version="1.1.1.0" --><Identity Version="1.1.1.0" /></Package>'
         self.assertIsNone(self.render())
@@ -58,7 +103,7 @@ class DependencyTests(unittest.TestCase):
         tag, files = self.render()
         sha = "a" * 40
         pr = dict(merged_at="today", merge_commit_sha=sha, base=dict(ref="main"),
-                  head=dict(repo=dict(full_name=release.REPO), ref="release/dependencies-" + tag + "-digest"),
+                  head=dict(repo=dict(full_name=release.REPO), ref="release/metadata-" + tag + "-digest"),
                   user=dict(login="release[bot]"))
         responses = {"commits/" + sha + "/pulls": [pr], "branches/main": {"commit": {"sha": sha}},
                      "releases/latest": dict(immutable=True, prerelease=False, draft=False, tag_name="v1.1.1")}
@@ -67,7 +112,7 @@ class DependencyTests(unittest.TestCase):
             if cmd == "rev-parse":
                 return "c" * 40 if args[0] == sha + "^" else "d" * 40
             if cmd == "diff":
-                return release.SDK if "--" in args else "\n".join(files)
+                return release.SDK if args[-1] != sha else "\n".join(files)
             rev, name = args[0].split(":")
             return {"v1.1.1": self.base, "c" * 40: self.current, sha: files}[rev][name]
 
@@ -198,11 +243,37 @@ class Qualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unverified original"):
             self.evaluate()
 
+    def test_product_requires_exact_source_tree_and_no_pending_changes(self):
+        self.responses[f"commits/{SOURCE}/pulls"] = [self.pr]
+        self.pr["head"]["ref"] = self.run["head_branch"] = "feature/audio"
+        listing = Path(__file__).resolve().parents[1] / "store/listing.json"
+        pending = set()
+        def git(command, *args):
+            if command == "merge-base":
+                return PREVIOUS
+            if command == "rev-parse":
+                return BASE if args[0] == SOURCE + "^" else TREE
+            if command == "show":
+                return listing.read_text(encoding="utf-8")
+            if command == "diff":
+                return "\n".join(pending) if args[-1] == BASE else "CHANGELOG.md\nassets/store-preview.png"
+            self.fail(command)
+
+        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git):
+            self.assertEqual(len(release.product_evidence(PREVIOUS, SOURCE)), 64)
+            pending.add(release.SDK)
+            with self.assertRaisesRegex(ValueError, "earlier product"):
+                release.product_evidence(PREVIOUS, SOURCE)
+            pending.clear()
+            self.merge["commit"]["verification"]["verified"] = False
+            with self.assertRaisesRegex(ValueError, "signed product"):
+                release.product_evidence(PREVIOUS, SOURCE)
+
     def test_first_patch_only_reconciles_signed_adoption(self):
         self.adoption_files = set(release.ROLLOUT_FILES)
         repo = dict(full_name=release.REPO)
         self.responses[f"commits/{BASE}/pulls"] = [dict(merged_at="now", merge_commit_sha=BASE,
-            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="chore/contractor-dependency-evidence", repo=repo))]
+            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="feat/reviewed-release-choice", repo=repo))]
         self.responses[f"commits/{BASE}"] = dict(sha=BASE, commit=dict(
             verification=dict(verified=True), tree=dict(sha=TREE)))
         self.assertNotEqual(self.evaluate(adoption=True), self.evaluate())

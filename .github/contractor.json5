@@ -43,6 +43,12 @@
           "target": ".github/scripts/dependency-evidence.py",
           "digest": "sha256:cdd352df813a40a668e43d544d6113a91407be5282cb4bfc523fcd3d288d00e5",
           "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/987a04ef65d08598e41c2f7bec8c93e489bac5c9/release/dependency-evidence.py"
+        },
+        {
+          "source": "release/release-choice.py",
+          "target": ".github/scripts/release-choice.py",
+          "digest": "sha256:928723771b0e2250d5766645b3ef76d0eda8c41ca62f082e939f71908c181e97",
+          "digestSource": "https://raw.githubusercontent.com/forbish/repo-template/987a04ef65d08598e41c2f7bec8c93e489bac5c9/release/release-choice.py"
         }
       ],
       "currentValue": "library",
