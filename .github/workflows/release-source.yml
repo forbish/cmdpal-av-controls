@@ -115,6 +115,7 @@ jobs:
       contents: write
     steps:
       - name: Draft or publish the verified source release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -131,6 +132,18 @@ jobs:
               return 1
             }
           }
+          require_release_target() {
+            local current branch
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.default_branch | @uri')
+              current=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq 'select(.protected == true) | .commit.sha')
+              [[ "$current" == "$RELEASE_SHA" ]] || {
+                echo 'The protected tip changed. Preserve the tag and reconcile publication.' >&2
+                return 1
+              }
+            fi
+            require_tag_target
+          }
           require_tag_target
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then RELEASE_OPERATION=auto; fi
           notes="$RUNNER_TEMP/release-notes.md"
@@ -146,9 +159,19 @@ jobs:
               echo 'Create and review a draft first.' >&2
               exit 1
             fi
+            require_release_target
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "$RELEASE_TITLE" --notes-file "$notes"
-            release=$(find_release)
+            # A new draft can take time to appear in the paginated list. Never repeat the write.
+            for delay in 0 1 2 4 8; do
+              sleep "$delay"
+              release=$(find_release)
+              if [[ "$release" != null ]]; then break; fi
+            done
+            if [[ "$release" == null ]]; then
+              echo 'Draft created but still absent from the release list. Reconcile this tag before retrying.' >&2
+              exit 1
+            fi
           elif [[ "$RELEASE_OPERATION" == auto ]] &&
             jq -e '.draft == false and .immutable and (.assets | length == 0)' <<< "$release" >/dev/null; then
             echo 'This immutable source release is already published.'
@@ -165,7 +188,7 @@ jobs:
               exit 1
             }
           if [[ "$RELEASE_OPERATION" == draft ]]; then exit 0; fi
-          require_tag_target
+          require_release_target
           gh api --method PATCH "$endpoint" -F draft=false >/dev/null
           gh api "$endpoint" | jq -e --arg tag "$RELEASE_TAG" '
             .tag_name == $tag and .draft == false and .immutable == true and .assets == []' >/dev/null
