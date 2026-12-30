@@ -202,10 +202,14 @@ class Qualification(unittest.TestCase):
         self.adoption_files = set(release.ROLLOUT_FILES)
         repo = dict(full_name=release.REPO)
         self.responses[f"commits/{BASE}/pulls"] = [dict(merged_at="now", merge_commit_sha=BASE,
-            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="fix/verified-control-baseline", repo=repo))]
+            base=dict(ref="main", sha=release.ROLLOUT_PARENT, repo=repo), head=dict(sha=HEAD, ref="chore/contractor-dependency-evidence", repo=repo))]
         self.responses[f"commits/{BASE}"] = dict(sha=BASE, commit=dict(
             verification=dict(verified=True), tree=dict(sha=TREE)))
         self.assertNotEqual(self.evaluate(adoption=True), self.evaluate())
+        self.adoption_files.remove(".github/contractor.json5")
+        with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
+            self.evaluate(adoption=True)
+        self.adoption_files.add(".github/contractor.json5")
         self.adoption_files.add("global.json")
         with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
             self.evaluate(adoption=True)

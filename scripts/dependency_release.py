@@ -50,10 +50,13 @@ def changes(previous, current):
             if old.get((target, name)) != new.get((target, name))]
 
 
-# The #54 squash pins the reviewed delivery-only history back to v1.1.1.
+# The #55 squash pins the reviewed delivery-only history back to v1.1.1.
 ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
-ROLLOUT_PARENT = "b5219f77fb7da942dfea987169777c07273ff460"
-ROLLOUT_FILES = {"DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py"}
+ROLLOUT_PARENT = "920d0a55bc7c47fa5b413e69960bf80280961732"
+ROLLOUT_FILES = {
+    ".github/contractor.json5", ".github/workflows/release-source.yml",
+    "DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py",
+}
 
 
 def rollout(previous, source):
@@ -69,7 +72,7 @@ def rollout(previous, source):
     pr, = [p for p in github(f"commits/{anchor}/pulls") if p["merge_commit_sha"] == anchor and p["merged_at"]]
     commit = github(f"commits/{anchor}")
     tree = git("rev-parse", anchor + "^{tree}").strip()
-    require(pr["head"]["ref"] == "fix/verified-control-baseline" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
+    require(pr["head"]["ref"] == "chore/contractor-dependency-evidence" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
             and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == REPO
             and pr["merge_commit_sha"] == commit["sha"] == anchor
             and commit["commit"]["verification"]["verified"] is True
