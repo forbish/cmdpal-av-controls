@@ -108,6 +108,7 @@ class CandidateTests(unittest.TestCase):
                 patch.object(build.Path, "write_bytes"), patch.object(build.Path, "write_text"), \
                 patch.object(build.Path, "read_bytes", return_value=b"bundle"), \
                 patch.object(store, "store_api"), patch.object(store, "save_receipt"), \
+                patch.object(store, "crypt", return_value=b"{}"), patch.object(store, "follow_publication"), \
                 patch.object(store, "deliver") as deliver:
             os.environ.pop("INPUTS", None)
             for raw in (None, "", "null", "{}"):
@@ -198,6 +199,8 @@ class DeliveryTests(unittest.TestCase):
 
     def api(self, method, path="", payload=None):
         if method == "GET":
+            if path == "/submissions/11/status":
+                return dict(status=self.draft["status"])
             return deepcopy({"": self.app, "/submissions/10": self.live, "/submissions/11": self.draft}[path])
         self.writes.append((method, path))
         if (method, path) == ("POST", "/submissions"):
@@ -304,6 +307,36 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Wrong stage run"):
                 store.main()
             self.assertFalse(self.writes)
+
+    @patch("store_delivery.time.sleep")
+    def test_bounded_followup(self, sleep):
+        stage = self.execute("stage")
+        self.draft["status"] = "Certification"
+        store.follow_publication(self.api, stage, self.receipts.append)
+        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual(self.receipts[-1]["evidence"], "Pending")
+        self.assertEqual(len(self.writes), 2)
+
+    def test_publication_evidence(self):
+        stage = self.execute("stage")
+        self.draft["status"] = "Publishing"
+        self.assertEqual(self.execute("preview", stage)["evidence"], "Pending")
+        self.draft["status"] = "Published"
+        new = self.draft["applicationPackages"][-1]
+        new.update(version=self.details["version"], fileStatus="Uploaded")
+        with self.assertRaises(ValueError):
+            self.execute("preview", stage)
+        self.app.update(lastPublishedApplicationSubmission=dict(id="11"), pendingApplicationSubmission=None)
+        self.assertEqual(self.execute("preview", stage)["evidence"], "Published")
+        new["version"] = "0.0.1.0"
+        with self.assertRaises(ValueError):
+            self.execute("preview", stage)
+        for status in ("CertificationFailed", "Canceled"):
+            self.draft["status"] = status
+            with self.assertRaises(ValueError):
+                self.execute("preview", stage)
+            self.assertEqual(self.receipts[-1]["evidence"], "Repair")
+        self.assertEqual(len(self.writes), 2)
 
     def test_release_drift(self):
         plan = self.artwork()
