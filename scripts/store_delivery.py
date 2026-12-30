@@ -291,8 +291,10 @@ def main():
     stage = None
     if inputs.get("stage_run_id"):
         stage = json.loads(crypt(Path("stage.gpg").read_bytes(), decrypt=True))
-        if operation == "preview" and stage["operation"] == "tag-release" and not details["replace"]:
-            details["replace"] = stage["candidate"]["replace"]
+        if operation == "preview":
+            details["listing"] = stage["candidate"].get("listing")
+            if not details["replace"]:
+                details["replace"] = stage["candidate"]["replace"]
         require((stage["operation"] == "stage" or
                  (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify")))
                 and stage["candidate"] == details, "Wrong stage run")
