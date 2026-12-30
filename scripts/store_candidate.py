@@ -217,14 +217,19 @@ def main():
             and github("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"],
             "Dispatch the current main revision")
     require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
-    require(inputs["operation"] not in ("stage", "release") or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    require(inputs["operation"] != "stage" or not inputs.get("stage_run_id"), "Unexpected stage ID")
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
         inputs = release_inputs(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"])
     data, details = prepare(inputs)
     print(f"Verified {details['version']} SHA-256 {details['digest']}")
     if inputs.get("stage_run_id"):
         stage = number(inputs["stage_run_id"])
-        verify_stage_run(github(f"actions/runs/{stage}"), details["sha"], inspect=inputs["operation"] == "preview",
+        run = github(f"actions/runs/{stage}")
+        if inputs["operation"] == "release":
+            require(run["event"] == "workflow_dispatch" and run["conclusion"] == "failure"
+                    and run["run_attempt"] == 1 and inputs.get("reapproved_sha") == os.environ["GITHUB_SHA"],
+                    "Recovery requires an interrupted manual release and current main approval")
+        verify_stage_run(run, details["sha"], inspect=inputs["operation"] in ("preview", "release"),
                          reapproved_sha=inputs.get("reapproved_sha", ""))
         artifacts = github(f"actions/runs/{stage}/artifacts")["artifacts"]
         receipt, = [a for a in artifacts if a["name"] == "store-receipt"]
