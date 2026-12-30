@@ -234,7 +234,7 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
         require(pending and stage == dict(receipt, status="Created") and published["status"] == "Published",
                 "Expected the original untouched release draft")
         draft, evidence = reconcile(api, pending, details)
-        require(evidence == "Pending" and draft["targetPublishMode"] == mode
+        require(evidence == "Pending" and draft["targetPublishMode"] in (mode, published["targetPublishMode"])
                 and state(api) == (published_id, pending), "Release draft changed")
     elif creating:
         require(pending is None and stage is None, "Existing draft or stage reference")

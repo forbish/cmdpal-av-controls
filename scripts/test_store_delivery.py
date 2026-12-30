@@ -227,6 +227,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_resume_only_untouched_created_release(self):
         self.expected_mode = "Immediate"
+        self.live["targetPublishMode"] = "Manual"
         self.api("POST", "/submissions")
         plan = store.fingerprint(self.live, self.details)
         original = dict(plan=plan, candidate=self.details, operation="release",
