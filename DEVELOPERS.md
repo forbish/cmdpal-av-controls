@@ -78,6 +78,10 @@ Enable only after the previous release has shipped. Use two private Apps install
 - `release-pr` uses Contents and Pull requests write with no ruleset exemptions.
 - `release-tag` uses Contents write only. Make its App the sole actor allowed to create protected release tags. Keep updates and deletion blocked. Never exempt either App from main protection.
 
+The read-only [dependency verifier](.github/scripts/dependency-evidence.py) comes from [repo-template](https://github.com/forbish/repo-template/blob/e5872cf52b65151526039ccf71a25fedf31cbe4a/release/dependency-evidence.py). Set `DEPENDENCY_REPAIR_AUTHORS` to space-separated numeric GitHub IDs of trusted repair authors. With no IDs, only original Renovate PRs qualify. A replacement must use `pr-repair/<original-number>` and match the original dependency changes for every target. Repairs to linked AV sources must also pass the AV checks step. Unexpected changes since the last release require reconciliation.
+
+The release branch suffix binds the signed source, original PR head, workflow evidence and dependency changes. The tag job repeats verification on the metadata parent and stops on drift.
+
 Set repository variable `DEPENDENCY_RELEASE_BOT` to the release PR App login including `[bot]` last. The merged PR must match freshly generated files. All six checks and the Store candidate must pass on its exact commit before the Publisher creates the tag. The tag starts source publication and [Store delivery](#deliver-a-store-update).
 
 If main advances, an earlier version remains pending, or a generated branch already exists, reconcile the existing PR and release evidence before continuing. Leave ambiguous merges, missing checks and failed automation for the Scheduled PR Engineer. Never move a tag or automatically retry Store writes.

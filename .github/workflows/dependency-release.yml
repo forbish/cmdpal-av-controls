@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - global.json
+      - CmdPalAvControls/AvControlsChecks/packages.lock.json
       - CmdPalAvControls/Directory.Packages.props
       - CmdPalAvControls/CmdPalAvControls/packages.lock.json
       - CmdPalAvControls/CmdPalAvControls/Package.appxmanifest
@@ -25,6 +26,7 @@ jobs:
     outputs:
       action: ${{ steps.plan.outputs.action }}
       tag: ${{ steps.plan.outputs.tag }}
+      evidence: ${{ steps.plan.outputs.evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +35,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          REPAIR_AUTHORS: ${{ vars.DEPENDENCY_REPAIR_AUTHORS }}
           RELEASE_BOT: ${{ vars.DEPENDENCY_RELEASE_BOT }}
         run: python3 -B scripts/dependency_release.py plan
 
@@ -46,6 +49,7 @@ jobs:
     timeout-minutes: 5
     env:
       TAG: ${{ needs.plan.outputs.tag }}
+      EVIDENCE: ${{ needs.plan.outputs.evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +58,9 @@ jobs:
       - name: Check main and release gates again before minting a token
         env:
           GH_TOKEN: ${{ github.token }}
+          REPAIR_AUTHORS: ${{ vars.DEPENDENCY_REPAIR_AUTHORS }}
+          RELEASE_BOT: ${{ vars.DEPENDENCY_RELEASE_BOT }}
+          ACTION: ${{ needs.plan.outputs.action }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
           python3 -B scripts/dependency_release.py verify

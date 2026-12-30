@@ -1,5 +1,6 @@
 """Plan a patch from merged dependencies or verify the resulting metadata merge."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -25,15 +26,73 @@ def git(*args):
     return subprocess.check_output(["git", *args]).decode()
 
 
+EVIDENCE = runpy.run_path(str(Path(__file__).resolve().parents[1] / ".github/scripts/dependency-evidence.py"))
+ABSENT = "<absent>"
+
+
 def versions(read):
     deps = json.loads(read(LOCK))["dependencies"]
-    packages = {}
-    for framework in deps.values():
-        for name, package in framework.items():
-            if "resolved" in package:
-                packages.setdefault(name, set()).add(package["resolved"])
-    packages[".NET SDK"] = {json.loads(read(SDK))["sdk"]["version"]}
-    return packages
+    require(deps and all(deps), "Missing lock targets")
+    result = {(target, name): entry["resolved"] for target, packages in deps.items()
+              for name, entry in packages.items()}
+    result["sdk", ".NET SDK"] = json.loads(read(SDK))["sdk"]["version"]
+    for (_, name), version in result.items():
+        require(re.fullmatch(r"[.A-Za-z0-9_-]+( SDK)?", name), "Invalid package name")
+        require(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version), "Invalid dependency version")
+    return result
+
+
+def changes(previous, current):
+    old, new = versions(previous), versions(current)
+    return [(target, name, old.get((target, name), ABSENT), new.get((target, name), ABSENT))
+            for target, name in sorted(old.keys() | new.keys())
+            if old.get((target, name)) != new.get((target, name))]
+
+
+def qualify(previous, source):
+    files = set(git("diff", "--name-only", source + "^", source).splitlines())
+    repairs = files - DEPENDENCIES
+    require(all(re.fullmatch(r"CmdPalAvControls/CmdPalAvControls/((Devices|Pages)/[^/]+|CmdPalAvControlsCommandsProvider)\.cs", p) for p in repairs),
+            "Unexpected dependency repair files")
+
+    def delta(start, end):
+        # The original Renovate head can be absent from a main-only checkout.
+        if subprocess.run(["git", "cat-file", "-e", end + "^{commit}"], stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(["git", "fetch", "--no-tags", "origin", end], check=True)
+        paths = set(git("diff", "--name-only", start, end).splitlines())
+        require(paths <= DEPENDENCIES | repairs, "Reconcile unpublished files")
+        def read(ref, path):
+            return git("show", f"{ref}:{path}")
+        if SDK in paths:
+            configs = [json.loads(read(ref, SDK)) for ref in (start, end)]
+            for config in configs:
+                del config["sdk"]["version"]
+            require(configs[0] == configs[1], "SDK settings changed")
+        if PROPS in paths:
+            roots = [ET.fromstring(read(ref, PROPS)) for ref in (start, end)]
+            for root in roots:
+                for item in root.findall("./ItemGroup/PackageVersion"):
+                    del item.attrib["Version"]
+            require(ET.tostring(roots[0]) == ET.tostring(roots[1]), "Package settings changed")
+        rows = changes(lambda p: read(start, p), lambda p: read(end, p))
+        require(rows or not paths & {SDK, LOCK, PROPS} and not repairs, "Unknown shipping change")
+        return rows
+
+    authors = [int(store.number(v)) for v in os.getenv("REPAIR_AUTHORS", "").split()]
+    result = EVIDENCE["assess"](api=github, repo_id=1492858590, branch="main", source=source,
+                               previous=previous, workflow=".github/workflows/build.yml",
+                               job="Test and package (x64)", delta=delta, repair_authors=authors)
+    require(result["verdict"] != "blocked", result["reason"])
+    if repairs:
+        # The protected Windows job runs the linked production sources in AvControlsChecks.
+        job = github(f"actions/jobs/{result['workflow']['job']}")
+        steps = [s for s in job["steps"] if s["name"] == "Run AV controls checks"]
+        require(job["head_sha"] == result["head"] and job["run_attempt"] == result["workflow"]["attempt"]
+                and len(steps) == 1 and steps[0]["status"] == "completed" and steps[0]["conclusion"] == "success",
+                "Missing AV repair compatibility evidence")
+    if result["verdict"] == "qualified":
+        return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+
 
 
 def render(read, previous, tag):
@@ -49,19 +108,13 @@ def render(read, previous, tag):
     updated_manifest = re.sub(pattern, lambda m: m[1] + version + '.0"', manifest, count=1)
     identity.set("Version", version + ".0")
     require(ET.tostring(ET.fromstring(updated_manifest)) == ET.tostring(root), "Unexpected manifest edit")
-    before, after = versions(previous), versions(read)
-    changes = []
-    for name in sorted(after):
-        if before.get(name) != after[name]:
-            require(re.fullmatch(r"[.A-Za-z0-9_-]+( SDK)?", name), "Invalid package name")
-            values = sorted(after[name])
-            require(all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", v) for v in values), "Unstable package")
-            changes.append(f"{name} {', '.join(values)}")
-    if not changes and before == after:
+    rows = changes(previous, read)
+    if not rows:
         return None
+    values = sorted({f"{name} {new}" for _, name, _, new in rows if new != ABSENT})
     notes = "- Update dependencies for audio and video controls."
-    if changes:
-        notes = "- Update " + ", ".join(changes[:5]) + (" and related dependencies." if len(changes) > 5 else ".")
+    if values:
+        notes = "- Update " + ", ".join(values[:5]) + (" and related dependencies." if len(values) > 5 else ".")
     log = read(LOG)
     require(not CHANGELOG["has_changes"](CHANGELOG["section_body"](log, CHANGELOG["sections"](log), 0)),
             "Pending release notes require reconciliation")
@@ -70,35 +123,30 @@ def render(read, previous, tag):
     return "v" + version, {MANIFEST: updated_manifest, LOG: updated}
 
 
-def plan(sha):
+def plan(sha, verify=False):
     files = set(git("diff", "--name-only", sha + "^", sha).splitlines())
-    if not files & (DEPENDENCIES | {MANIFEST}):
-        return
+    require(files & (DEPENDENCIES | {MANIFEST}), "No dependency or version change")
     pr, = [p for p in github(f"commits/{sha}/pulls") if p["merged_at"] and p["merge_commit_sha"] == sha
            and p["base"]["ref"] == "main" and p["head"]["repo"]["full_name"] == REPO]
     tagging = MANIFEST in files
     if tagging:
-        if pr["user"]["login"] != os.environ["RELEASE_BOT"]:
-            return
+        require(pr["user"]["login"] == os.environ["RELEASE_BOT"], "Reconcile existing release intent")
         require(files == {MANIFEST, LOG}, "Unexpected release PR changes")
-    else:
-        if pr["user"]["id"] != 29139614:
-            return
-        require(files <= DEPENDENCIES, "Unexpected dependency PR changes")
     latest = github("releases/latest")
     require(latest["immutable"] and not latest["prerelease"] and not latest["draft"], "Expected immutable release")
     tag = latest["tag_name"]
     CHANGELOG["version_from_tag"](tag)
-    base = sha + "^" if tagging else sha
-    subprocess.run(["git", "merge-base", "--is-ancestor", tag, base], check=True)
-    shipped = set(git("diff", "--name-only", tag, base, "--", "CmdPalAvControls", SDK).splitlines())
-    require(shipped <= DEPENDENCIES, "Unreleased application changes")
-    result = render(lambda p: git("show", f"{base}:{p}"), lambda p: git("show", f"{tag}:{p}"), tag)
-    if not result:
+    base = git("rev-parse", sha + "^").strip() if tagging else sha
+    previous = git("rev-parse", tag + "^{commit}").strip()
+    evidence = qualify(previous, base)
+    if not evidence:
+        require(not tagging and not verify, "Release metadata without shipping changes")
         return
+    result = render(lambda p: git("show", f"{base}:{p}"), lambda p: git("show", f"{tag}:{p}"), tag)
+    require(result, "No release metadata for qualified update")
     new, updates = result
     if tagging:
-        require(pr["head"]["ref"] == "release/dependencies-" + new
+        require(pr["head"]["ref"] == f"release/dependencies-{new}-{evidence}"
                 and all(git("show", f"{sha}:{p}") == content for p, content in updates.items()),
                 "Unexpected release intent")
     store.GATE["require_checks"](REPO, sha, store.GATE["release_checks"](), 15368, wait_seconds=240)
@@ -107,8 +155,14 @@ def plan(sha):
         store.prepare(dict(operation="preview", source_sha=sha, build_run_id=run,
                            artifact_id=artifact, include_listing=True))
     require(github("branches/main")["commit"]["sha"] == sha, "Main advanced")
+    if verify:
+        require(new == os.environ["TAG"] and evidence == os.environ["EVIDENCE"]
+                and os.environ["ACTION"] == ("tag" if tagging else "prepare"),
+                "Release plan changed")
+        return
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print(f"tag={new}", file=out)
+        print(f"evidence={evidence}", file=out)
         print("action=" + ("tag" if tagging else "prepare"), file=out)
 
 
@@ -116,7 +170,7 @@ def open_pr(sha, tag):
     previous = github("releases/latest")["tag_name"]
     version, updates = render(lambda p: git("show", f"{sha}:{p}"), lambda p: git("show", f"{previous}:{p}"), previous)
     require(tag == version, "Release advanced")
-    branch = "release/dependencies-" + tag
+    branch = f"release/dependencies-{tag}-{os.environ['EVIDENCE']}"
     title = "Prepare dependency patch " + tag
     require(github("branches/main")["commit"]["sha"] == sha, "Main advanced")
     store.GATE["gh_json"]("-X", "POST", f"repos/{REPO}/git/refs", "-f", "ref=refs/heads/" + branch, "-f", "sha=" + sha)
@@ -137,7 +191,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         plan(os.environ["GITHUB_SHA"])
     elif sys.argv[1] == "verify":
-        store.GATE["require_checks"](REPO, os.environ["GITHUB_SHA"], store.GATE["release_checks"](), 15368)
+        plan(os.environ["GITHUB_SHA"], verify=True)
     else:
         require(sys.argv[1] == "prepare", "Unexpected operation")
         open_pr(os.environ["GITHUB_SHA"], os.environ["TAG"])

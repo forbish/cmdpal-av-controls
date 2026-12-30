@@ -1,5 +1,8 @@
 """Exercise the same patch writer used for release PRs and merge verification."""
+import json
+import os
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import dependency_release as release
@@ -38,27 +41,27 @@ class DependencyTests(unittest.TestCase):
             self.render()
 
     def test_tag_requires_checks_and_bundle(self):
-        import os
         import tempfile
-        from unittest.mock import patch
 
         self.current[release.SDK] = '{"sdk":{"version":"10.0.406"}}'
         tag, files = self.render()
         sha = "a" * 40
         pr = dict(merged_at="today", merge_commit_sha=sha, base=dict(ref="main"),
-                  head=dict(repo=dict(full_name=release.REPO), ref="release/dependencies-" + tag),
+                  head=dict(repo=dict(full_name=release.REPO), ref="release/dependencies-" + tag + "-digest"),
                   user=dict(login="release[bot]"))
         responses = {"commits/" + sha + "/pulls": [pr], "branches/main": {"commit": {"sha": sha}},
                      "releases/latest": dict(immutable=True, prerelease=False, draft=False, tag_name="v1.1.1")}
 
         def git(cmd, *args):
+            if cmd == "rev-parse":
+                return "c" * 40 if args[0] == sha + "^" else "d" * 40
             if cmd == "diff":
                 return release.SDK if "--" in args else "\n".join(files)
             rev, name = args[0].split(":")
-            return {"v1.1.1": self.base, sha + "^": self.current, sha: files}[rev][name]
+            return {"v1.1.1": self.base, "c" * 40: self.current, sha: files}[rev][name]
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "git", git), \
-                patch.object(release, "github", responses.__getitem__), patch.object(release.subprocess, "run"), \
+                patch.object(release, "qualify", return_value="digest") as qualify, patch.object(release, "github", responses.__getitem__), patch.object(release.subprocess, "run"), \
                 patch.object(release.store, "build_ids", return_value=("1", "2")), \
                 patch.object(release.store, "prepare") as bundle, \
                 patch.dict(os.environ, RELEASE_BOT="release[bot]", GITHUB_OUTPUT=tmp + "/output"), \
@@ -78,4 +81,98 @@ class DependencyTests(unittest.TestCase):
             self.assertFalse(Path(tmp, "output").exists())
             responses["branches/main"]["commit"]["sha"] = sha
             release.plan(sha)
-            self.assertEqual(Path(tmp, "output").read_text(), "tag=v1.1.2\naction=tag\n")
+            self.assertEqual(Path(tmp, "output").read_text(), "tag=v1.1.2\nevidence=digest\naction=tag\n")
+            qualify.assert_called_with("d" * 40, "c" * 40)
+            qualify.return_value = "changed"
+            with self.assertRaisesRegex(ValueError, "Unexpected release intent"):
+                release.plan(sha)
+
+    def test_target_swap_and_membership(self):
+        def lock(a, b):
+            return json.dumps({"dependencies": {t: {"Pkg": {"resolved": v}} if v else {}
+                                                 for t, v in (("x64", a), ("arm64", b))}})
+        self.base[release.LOCK] = lock("1.0", "2.0")
+        self.current[release.LOCK] = lock("2.0", "1.0")
+        self.assertIn("Pkg 2.0", self.render()[1][release.LOG])
+        self.current[release.LOCK] = lock(None, "2.0")
+        self.assertEqual(release.changes(self.base.get, self.current.get), [("x64", "Pkg", "1.0", "<absent>")])
+        self.assertEqual(release.changes(self.current.get, self.base.get), [("x64", "Pkg", "<absent>", "1.0")])
+        self.current[release.LOCK] = lock("<absent>", "2.0")
+        with self.assertRaises(ValueError):
+            self.render()
+
+
+# GitHub response fixture adapted from repo-template dependency-evidence tests.
+PREVIOUS, BASE, SOURCE, TREE, HEAD, ORIGINAL = [n * 40 for n in "abcdef"]
+FLOW = ".github/workflows/build.yml"
+JOB = "Test and package (x64)"
+
+
+
+class Qualification(unittest.TestCase):
+    def setUp(self):
+        repo = dict(id=1492858590)
+        base = dict(sha=BASE, ref="main", repo=repo)
+        self.pr = dict(number=17, user=dict(id=99), base=base, merged_at="now", merge_commit_sha=SOURCE,
+                       head=dict(sha=HEAD, ref="pr-repair/12", repo=repo))
+        self.upstream = dict(number=12, user=dict(id=29139614), base=base, merged_at=None,
+                             head=dict(sha=ORIGINAL, ref="renovate/audio", repo=repo))
+        signed = dict(verification=dict(verified=True), tree=dict(sha=TREE))
+        self.merge = dict(sha=SOURCE, parents=[dict(sha=BASE)], commit=signed)
+        ok = dict(head_sha=HEAD, status="completed", conclusion="success")
+        self.check = dict(ok, name=JOB, app=dict(id=15368), id=5, check_suite=dict(id=1))
+        self.job = dict(ok, steps=[dict(name="Run AV controls checks", status="completed", conclusion="success")], name=JOB, id=5, run_id=7, run_attempt=2)
+        self.run = dict(ok, check_suite_id=1, run_attempt=2, id=7, head_branch="pr-repair/12",
+                        repository=repo, head_repository=repo, event="pull_request", path=FLOW, pull_requests=[])
+        self.responses = {
+            f"compare/{PREVIOUS}...{SOURCE}?per_page=1": dict(merge_base_commit=dict(sha=PREVIOUS)),
+            f"commits/{SOURCE}": self.merge,
+            f"commits/{SOURCE}/pulls?per_page=100": [self.pr],
+            f"commits/{HEAD}": dict(sha=HEAD, commit=dict(tree=dict(sha=TREE))),
+            f"commits/{HEAD}/check-runs?app_id=15368&filter=latest&per_page=100":
+                dict(total_count=1, check_runs=[self.check]),
+            "actions/jobs/5": self.job, "actions/runs/7": self.run,
+            f"contents/{FLOW}?ref={BASE}": dict(type="file", path=FLOW, sha=BASE),
+            f"contents/{FLOW}?ref={HEAD}": dict(type="file", path=FLOW, sha=BASE),
+            "pulls/12": self.upstream,
+            f"commits/{ORIGINAL}": dict(sha=ORIGINAL, author=dict(id=29139614),
+                                       commit=dict(verification=dict(verified=True))),
+            f"compare/{BASE}...{ORIGINAL}?per_page=1": dict(merge_base_commit=dict(sha=BASE)),
+        }
+        self.files = [release.SDK]
+
+    def evaluate(self, authors="99"):
+        def git(command, *args):
+            if command == "diff":
+                return "\n".join(self.files if args[-1] == SOURCE else [release.SDK])
+            ref, path = args[0].split(":")
+            if path == release.LOCK:
+                return '{"dependencies":{"x64":{}}}'
+            version = "10.0.406" if ref in (SOURCE, ORIGINAL) else "10.0.405"
+            return json.dumps({"sdk": {"version": version}})
+
+        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git), \
+                patch.object(release.subprocess, "run", return_value=type("Result", (), {"returncode": 0})), \
+                patch.dict(os.environ, REPAIR_AUTHORS=authors):
+            return release.qualify(PREVIOUS, SOURCE)
+
+    def test_direct(self):
+        self.pr["user"]["id"] = 29139614
+        self.run["head_branch"] = self.pr["head"]["ref"] = "renovate/sdk"
+        self.assertTrue(self.evaluate(""))
+        self.run["conclusion"] = "failure"
+        with self.assertRaises(ValueError):
+            self.evaluate()
+
+    def test_replacement(self):
+        with self.assertRaisesRegex(ValueError, "Unverified repair"):
+            self.evaluate("")
+        self.assertTrue(self.evaluate())
+        self.files.append("CmdPalAvControls/CmdPalAvControls/Pages/Flyout.cs")
+        self.assertTrue(self.evaluate())
+        self.job["steps"][0]["conclusion"] = "skipped"
+        with self.assertRaisesRegex(ValueError, "compatibility"):
+            self.evaluate()
+        self.responses[f"commits/{ORIGINAL}"]["commit"]["verification"]["verified"] = False
+        with self.assertRaisesRegex(ValueError, "Unverified original"):
+            self.evaluate()
