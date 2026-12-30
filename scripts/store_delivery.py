@@ -96,6 +96,13 @@ def replacement(published, details):
 
 
 def verify_draft(doc, published, packages):
+    doc = deepcopy(doc)
+    for locale, listing in published["listings"].items():
+        wanted = listing.get("baseListing", {}).get("images", [])
+        actual = doc["listings"].get(locale, {}).get("baseListing", {}).get("images", [])
+        for received, expected in zip(actual, wanted):
+            if expected["fileStatus"] == "PendingUpload" and "id" not in expected:
+                received.pop("id", None)
     require(doc["status"] == "PendingCommit" and not doc.get("statusDetails", {}).get("errors")
             and settings(doc) == settings(published), "Draft is unavailable or metadata changed")
     actual = sorted(doc["applicationPackages"], key=lambda p: p["fileName"])
@@ -134,13 +141,18 @@ def fingerprint(published, details):
 
 
 def deliver(api, operation, details, bundle, save, stage=None, approved_plan=None):
-    require(operation in ("preview", "stage", "certify", "release"), "Invalid operation")
+    require(operation in ("preview", "stage", "certify", "release", "tag-release"), "Invalid operation")
     published_id, pending = state(api)
     published = submission(api, published_id)
+    if operation == "tag-release":
+        require(details.get("listing") and not pending and stage is None, "Unexpected release state")
+        old, = published["applicationPackages"]
+        details = dict(details, replace=old["fileName"])
+        require(published["status"] == "Published", "No stable published baseline")
     plan = fingerprint(published, details)
-    mode = "Immediate" if operation == "release" else "Manual"
-    creating = operation in ("stage", "release")
-    if operation != "preview" and (details.get("listing") or operation == "release"):
+    mode = "Immediate" if operation in ("release", "tag-release") else "Manual"
+    creating = operation in ("stage", "release", "tag-release")
+    if operation not in ("preview", "tag-release") and (details.get("listing") or operation == "release"):
         require(approved_plan == plan, "Preview differs from approved plan")
     receipt = dict(plan=plan, candidate=details, operation=operation, published=published_id, submission=pending)
     if operation == "preview":
@@ -168,6 +180,11 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
     data = buffer.getvalue()
     if creating:
         require(pending is None and stage is None, "Existing draft or stage reference")
+        if operation == "tag-release":
+            save(dict(receipt, status="PlanVerified"))
+            require(state(api) == (published_id, None)
+                    and fingerprint(submission(api, published_id), details) == plan,
+                    "Store baseline changed before creation")
         save(dict(receipt, status="CreateRequested"))
         pending = number(api("POST", "/submissions")["id"])
         receipt["submission"] = pending
@@ -229,7 +246,7 @@ def save_receipt(receipt):
 
 def main():
     inputs = json.loads(os.environ["INPUTS"])
-    operation = inputs["operation"]
+    operation = "tag-release" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run" else inputs["operation"]
     details = json.loads(Path("candidate.json").read_text())
     stage = None
     if inputs.get("stage_run_id"):
@@ -237,6 +254,8 @@ def main():
         require((stage["operation"] == "stage" or (operation == "preview" and stage["operation"] == "release"))
                 and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
+    if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):
+        operation = "preview"
     require(operation == "preview" or os.environ.get("ALLOWED_OPERATION") == operation,
             "Environment has not enabled this operation")
     save_receipt(dict(candidate=details, operation=operation, status="Preflight",

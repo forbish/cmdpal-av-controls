@@ -35,7 +35,8 @@ def github(path):
 
 def verify_run(run, workflow, sha, inspect=False):
     require(run["path"] == f".github/workflows/{workflow}.yml"
-            and run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
+            and (run["event"] == "workflow_dispatch" or (workflow == "store-build" and run["event"] == "push"))
+            and run["head_branch"] == "main"
             and run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
             and run["status"] == "completed" and (inspect or run["conclusion"] == "success"),
             "Unexpected workflow, repository, commit or run result")
@@ -122,6 +123,32 @@ def listing_plan(archive, sha):
     return dict(fields=listing, images=images)
 
 
+def release_inputs(run):
+    tag = run["head_branch"]
+    sha = run["head_sha"]
+    require(run["path"] == ".github/workflows/publish-source-release.yml"
+            and run["head_repository"]["full_name"] == REPO and run["event"] == "push"
+            and run["conclusion"] == "success" and run["run_attempt"] == 1
+            and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+            and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected release trigger")
+    release = github(f"releases/tags/{tag}")
+    require(release["tag_name"] == tag and not release["draft"] and not release["prerelease"]
+            and release["published_at"], "Expected published stable release")
+    runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&status=success&per_page=100")
+    require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
+    candidates = []
+    for build in runs["workflow_runs"]:
+        artifacts = github(f"actions/runs/{number(str(build['id']))}/artifacts")
+        require(artifacts["total_count"] == len(artifacts["artifacts"]), "Incomplete artifact history")
+        for item in artifacts["artifacts"]:
+            if item["name"] == "cmdpal-av-controls-store-candidate" and not item["expired"]:
+                candidates.append((str(build["id"]), str(item["id"])))
+    require(len(candidates) == 1, "Need one completed, unexpired candidate on the release commit")
+    build_id, artifact_id = candidates[0]
+    return dict(operation="tag-release", source_sha=sha, tag=tag, build_run_id=build_id,
+                artifact_id=artifact_id, include_listing=True)
+
+
 def prepare(inputs):
     sha = inputs["source_sha"]
     require(re.fullmatch("[0-9a-f]{40}", sha), "Expected full source SHA")
@@ -139,9 +166,11 @@ def prepare(inputs):
     if inputs["operation"] != "preview":
         if inputs["operation"] in ("stage", "release") and sha != os.environ["GITHUB_SHA"]:
             require(inputs.get("reapproved_sha") == os.environ["GITHUB_SHA"], "Review current main")
-        require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
+        if inputs["operation"] != "tag-release":
+            require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
         require(re.fullmatch(r"\d+\.\d+\.\d+\.0", version), "Invalid release version")
         tag = "v" + version[:-2]
+        require(inputs.get("tag", tag) == tag, "Release version differs from manifest")
         ref = subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True)
         require(ref.strip() == sha, "Release tag mismatch")
     with download(run_id, artifact_id, "cmdpal-av-controls-store-candidate") as archive:
@@ -159,6 +188,8 @@ def main():
     require(inputs["operation"] in ("preview", "stage", "certify", "release"), "Unknown operation")
     require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
     require(inputs["operation"] not in ("stage", "release") or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+        inputs = release_inputs(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"])
     data, details = prepare(inputs)
     print(f"Verified {details['version']} SHA-256 {details['digest']}")
     if inputs.get("stage_run_id"):

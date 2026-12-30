@@ -77,12 +77,18 @@ If a local build is interrupted while moving the candidate, inspect `Store/.stag
 
 ### One-time setup
 
-- Protect the `store-submission` GitHub environment before adding credentials. Restrict deployments to protected `main`, require owner review and disable bypass. Review dispatch inputs before approval.
+- Protect the `store-submission` GitHub environment before adding credentials. Restrict deployments to the protected `main` branch and disable admin bypass. The protected stable release tag authorizes publication without a second reviewer. Keep tag creation restricted to the release owner.
 - Link a dedicated Entra application to Partner Center. Confirm the narrowest working product permissions before considering [account-wide roles](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/overview-of-roles-and-permissions-for-account-users).
 - Set environment variables `STORE_TENANT_ID` and `STORE_CLIENT_ID`, and secrets `STORE_CLIENT_SECRET` and `STORE_RECEIPT_KEY`. Generate the latter as 32 random bytes encoded as 64 hex digits. Retain it privately to decrypt receipts. Leave `STORE_ALLOWED_OPERATION` unset for preview only.
 - Run `python -B -m unittest discover -s scripts -p "test_store*.py"` offline. GnuPG enables the receipt round-trip test. Tests use synthetic data.
 
-### Operator sequence
+### Automatic delivery
+
+A manifest change on main builds a candidate. Wait for the build and all required checks to pass before pushing the protected stable version tag. With `STORE_ALLOWED_OPERATION=tag-release`, a successful first tag push run of the source workflow **and** the matching published stable GitHub release authorize Store delivery. This includes en-US copy and artwork, submits for certification and requests automatic publication. Ordinary merges, draft releases, manual source runs and reruns cannot initiate this path. An unset operation runs a read-only preview.
+
+Delivery uses the current main workflow and requires the tagged commit in its history, exactly one unexpired matching candidate, unchanged listing and image sources, one published Store package and no pending draft. Review the encrypted receipt on failure. Never push a replacement tag to retry. Confirm publication in Partner Center and verify the installed update separately.
+
+### Manual operator sequence
 
 1. Dispatch **preview** from current main with the reviewed full source SHA, Store build run ID and artifact ID. Check the verified bundle digest against the build checksum. Download the encrypted `store-receipt` artifact and run `gpg --decrypt receipt.gpg` privately. Confirm the published filename and pending state. Preview reads Partner Center without changing it.
 2. For listing updates, use the same `include_listing` choice throughout. Check the preview's encrypted receipt and approve the printed fingerprint as `plan_sha256` for every listing write and every **release**. Stop on an unexpected pending submission. If main has advanced beyond the build, review the changes and supply the current full main SHA as `reapproved_sha` when creating a draft. The original tag must still match the build SHA.

@@ -70,6 +70,30 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             build.verify_stage_run(run, source, inspect=True)
 
+    @patch("store_candidate.github")
+    def test_release_trigger(self, github):
+        run = dict(head_branch="v1.1.1", head_sha="a" * 40, event="push", conclusion="success",
+                   run_attempt=1, path=".github/workflows/publish-source-release.yml",
+                   head_repository=dict(full_name=build.REPO))
+        release = dict(tag_name="v1.1.1", draft=False, prerelease=False, published_at="today")
+        runs = dict(total_count=1, workflow_runs=[dict(id=42)])
+        item = dict(name="cmdpal-av-controls-store-candidate", expired=False, id=43)
+        artifacts = dict(total_count=1, artifacts=[item])
+        github.side_effect = [release, runs, artifacts]
+        self.assertEqual(build.release_inputs(run)["artifact_id"], "43")
+        for change in (dict(event="workflow_dispatch"), dict(run_attempt=2), dict(head_branch="main"),
+                       dict(conclusion="failure"), dict(head_repository=dict(full_name="fork"))):
+            with self.assertRaises(ValueError):
+                build.release_inputs(dict(run, **change))
+        for bad in (dict(draft=True), dict(prerelease=True), dict(published_at=None)):
+            github.side_effect = [dict(release, **bad)]
+            with self.assertRaises(ValueError):
+                build.release_inputs(run)
+        for items in ([dict(item, expired=True)], [item, item]):
+            github.side_effect = [release, runs, dict(total_count=len(items), artifacts=items)]
+            with self.assertRaises(ValueError):
+                build.release_inputs(run)
+
     def test_identity(self):
         build.verify_bundle(bundle(), "1.1.0.0")
         for bad in (bundle(("x64",)), bundle(publisher="other"), bundle(inner="other")):
@@ -206,6 +230,35 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.release(plan)
         self.assertEqual(len(self.writes), 3)
+
+    def test_automatic_release(self):
+        self.artwork()
+        self.expected_mode = "Immediate"
+        with self.assertRaises(ValueError):
+            self.execute("tag-release")
+        self.assertFalse(self.writes)
+        self.live["applicationPackages"].pop()
+        self.details["replace"] = ""
+        self.assertEqual(self.execute("tag-release")["status"], "CommitStarted")
+        with self.assertRaises(ValueError):
+            self.execute("tag-release")
+        self.assertEqual(len(self.writes), 3)
+
+    def test_only_new_image_ids_can_change(self):
+        self.artwork()
+        draft = dict(deepcopy(self.live), status="PendingCommit")
+        images = draft["listings"]["en-US"]["baseListing"]["images"]
+        images[0]["fileStatus"] = "PendingUpload"
+        expected = deepcopy(draft)
+        images[0]["id"] = "new"
+        store.verify_draft(draft, expected, expected["applicationPackages"])
+        for image, field in ((images[0], "fileName"), (images[1], "id")):
+            image[field] = "changed"
+            with self.assertRaises(ValueError):
+                store.verify_draft(draft, expected, expected["applicationPackages"])
+            image.pop(field)
+            if field == "fileName":
+                image[field] = "old.png"
 
     def test_release_drift(self):
         plan = self.artwork()
