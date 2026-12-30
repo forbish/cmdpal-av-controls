@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -262,7 +263,9 @@ def crypt(data, decrypt=False):
     args = ["gpg", "--batch", "--no-options", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
             "--no-symkey-cache", "--output", "-"]
     args += ["--decrypt"] if decrypt else ["--symmetric", "--s2k-count", "65011712", "--cipher-algo", "AES256"]
-    return subprocess.check_output(args, input=key.encode() + b"\n" + data, stderr=subprocess.PIPE)
+    with tempfile.TemporaryDirectory(prefix="receipt-") as home:
+        return subprocess.check_output(args, input=key.encode() + b"\n" + data, stderr=subprocess.PIPE,
+                                       env={**os.environ, "GNUPGHOME": home})
 
 
 def save_receipt(receipt):

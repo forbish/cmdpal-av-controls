@@ -2,6 +2,11 @@ name: Store delivery
 run-name: Store ${{ github.event.workflow_run.head_branch || inputs.operation }} ${{ inputs.build_run_id }}
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/store-delivery.yml
+      - scripts/store_delivery.py
+      - scripts/test_store_delivery.py
   workflow_run:
     workflows: [Publish GitHub source release]
     types: [completed]
@@ -51,10 +56,25 @@ permissions:
   checks: read
 
 concurrency:
-  group: store-9NJTL6N31851
+  group: store-${{ github.event_name == 'pull_request' && github.run_id || '9NJTL6N31851' }}
   cancel-in-progress: false
 
 jobs:
+  receipt:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test receipt encryption on the delivery runner
+        working-directory: scripts
+        run: |
+          gpg --version
+          python3 -B -m unittest test_store_delivery.TransportTests.test_private_receipt
+
   delivery:
     if: >-
       github.repository == 'forbish/cmdpal-av-controls' &&
