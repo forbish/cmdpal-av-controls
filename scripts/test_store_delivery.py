@@ -220,6 +220,8 @@ class DeliveryTests(unittest.TestCase):
     def blob(self, method, url, data=None):
         self.assertEqual(url, "private")
         if method == "PUT":
+            if self.data is not None:
+                raise ValueError("Blob already exists")
             self.data = data
             if self.interrupt == "upload":
                 raise TimeoutError
@@ -309,6 +311,33 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.execute("tag-release")
         self.assertEqual(len(self.writes), 3)
+
+    def test_resume_saved_update_without_put(self):
+        self.expected_mode = "Immediate"
+        self.api("POST", "/submissions")
+        plan = store.fingerprint(self.live, self.details)
+        stage = dict(plan=plan, candidate=self.details, operation="release", published="10",
+                     submission="11", status="UpdateRequested")
+        self.draft["applicationPackages"] = store.replacement(self.live, self.details)
+        self.draft["applicationPackages"][-1].update(languages=[], capabilities=[], targetDeviceFamilies=[])
+        self.draft["applicationPackages"][0]["targetPlatform"] = "Windows"
+        self.draft["pricing"]["isAdvancedPricingModel"] = True
+        self.assertEqual(self.execute("preview", stage)["differences"], [])
+        store.deliver(self.api, "release", self.details, self.bundle, self.receipts.append, stage, plan)
+        self.assertEqual(self.writes, [("POST", "/submissions"), ("POST", "/submissions/11/commit")])
+
+    def test_role_grouping_preserves_screenshot_order(self):
+        self.artwork()
+        images = self.live["listings"]["en-US"]["baseListing"]["images"]
+        images.extend(dict(imageType="Screenshot", fileStatus="PendingUpload", fileName=name)
+                      for name in ("one.png", "two.png"))
+        draft = dict(deepcopy(self.live), status="PendingCommit")
+        received = draft["listings"]["en-US"]["baseListing"]["images"]
+        received.append(received.pop(0))
+        store.verify_draft(draft, self.live, self.live["applicationPackages"])
+        received[1], received[2] = received[2], received[1]
+        with self.assertRaises(ValueError):
+            store.verify_draft(draft, self.live, self.live["applicationPackages"])
 
     def test_only_new_image_ids_can_change(self):
         self.artwork()
@@ -498,6 +527,7 @@ class TransportTests(unittest.TestCase):
         request.assert_not_called()
         store.blob("PUT", "https://x.blob.core.windows.net/a?sig=s", b"data")
         self.assertNotIn("Authorization", request.call_args.args[3])
+        self.assertEqual(request.call_args.args[3]["If-None-Match"], "*")
 
     @unittest.skipUnless(shutil.which("gpg"), "GnuPG is required on the delivery runner")
     def test_private_receipt(self):
