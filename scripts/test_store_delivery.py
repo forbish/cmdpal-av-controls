@@ -225,6 +225,31 @@ class DeliveryTests(unittest.TestCase):
                 raise TimeoutError
         return self.data
 
+    def test_resume_only_untouched_created_release(self):
+        self.expected_mode = "Immediate"
+        self.api("POST", "/submissions")
+        plan = store.fingerprint(self.live, self.details)
+        original = dict(plan=plan, candidate=self.details, operation="release",
+                        published="10", submission="11", status="Created")
+
+        def resume(receipt):
+            store.deliver(self.api, "release", self.details, self.bundle, self.receipts.append, receipt, plan)
+
+        for change in (dict(submission="12"), dict(plan="other"), dict(status="UpdateRequested")):
+            with self.assertRaises(ValueError):
+                resume(dict(original, **change))
+        self.draft["pricing"]["priceId"] = "changed"
+        self.assertEqual(self.execute("preview", original)["differences"], ["/pricing/priceId"])
+        with self.assertRaises(ValueError):
+            resume(original)
+        self.assertEqual(self.writes, [("POST", "/submissions")])
+        self.draft["pricing"] = self.live["pricing"]
+        resume(original)
+        with self.assertRaises(ValueError):
+            resume(original)
+        self.assertEqual(self.writes, [("POST", "/submissions"), ("PUT", "/submissions/11"),
+                                       ("POST", "/submissions/11/commit")])
+
     def execute(self, operation, stage=None):
         store.deliver(self.api, operation, self.details, self.bundle, self.receipts.append, stage)
         self.assertNotIn("private", json.dumps(self.receipts))

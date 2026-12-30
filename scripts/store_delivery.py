@@ -116,6 +116,25 @@ def replacement(published, details):
     return packages
 
 
+def draft_differences(expected, actual, path=""):
+    """Record field paths only. Never put Store values or upload links in diagnostics."""
+    if expected == actual:
+        return []
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        result = []
+        for key in sorted(expected.keys() | actual.keys()):
+            field = f"{path}/{key}"
+            if key not in expected or key not in actual:
+                result.append(field)
+            else:
+                result.extend(draft_differences(expected[key], actual[key], field))
+        return result
+    if isinstance(expected, list) and isinstance(actual, list) and len(expected) == len(actual):
+        return [field for i, pair in enumerate(zip(expected, actual))
+                for field in draft_differences(*pair, f"{path}/{i}")]
+    return [path]
+
+
 def verify_draft(doc, published, packages):
     doc = deepcopy(doc)
     for locale, listing in published["listings"].items():
@@ -188,6 +207,11 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
             doc = submission(api, sid) if sid else published
         packages = [{k: p.get(k) for k in ("fileName", "version", "fileStatus")}
                     for p in published["applicationPackages"]]
+        if stage and stage.get("status") == "Created" and pending and sid == pending:
+            receipt["differences"] = draft_differences(settings(published), settings(doc))
+            receipt["differences"] += draft_differences(published["applicationPackages"],
+                                                        doc["applicationPackages"], "/applicationPackages")
+            receipt["errors"] = bool(doc.get("statusDetails", {}).get("errors"))
         save(dict(receipt, inspected=sid or published_id, evidence=evidence, status=doc["status"],
                   mode=doc.get("targetPublishMode"), packages=packages))
         if evidence:
@@ -206,7 +230,13 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
         if details.get("listing"):
             add_listing(expected, details["listing"], archive, details["version"])
     data = buffer.getvalue()
-    if creating:
+    if operation == "release" and stage:
+        require(pending and stage == dict(receipt, status="Created") and published["status"] == "Published",
+                "Expected the original untouched release draft")
+        draft, evidence = reconcile(api, pending, details)
+        require(evidence == "Pending" and draft["targetPublishMode"] == mode
+                and state(api) == (published_id, pending), "Release draft changed")
+    elif creating:
         require(pending is None and stage is None, "Existing draft or stage reference")
         if operation == "tag-release":
             save(dict(receipt, status="PlanVerified"))
@@ -219,6 +249,7 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
         save(dict(receipt, status="Created"))
         require(state(api) == (published_id, pending), "Draft changed during creation")
         draft = submission(api, pending)
+    if creating:
         verify_draft(draft, published, published["applicationPackages"])
         draft.update(applicationPackages=packages, listings=expected["listings"], targetPublishMode=mode)
         draft.pop("targetPublishDate", None)
@@ -299,7 +330,8 @@ def main():
             if not details["replace"]:
                 details["replace"] = stage["candidate"]["replace"]
         require((stage["operation"] == "stage" or
-                 (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify")))
+                 (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify"))
+                 or (operation == "release" and stage["operation"] == "release" and stage["status"] == "Created"))
                 and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
     if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):
