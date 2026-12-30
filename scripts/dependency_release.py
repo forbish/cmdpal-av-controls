@@ -69,8 +69,12 @@ def check_pin(before, after):
     require(before[:old.start()] + new[0] + before[old.end():] == after and old[1] != new[1]
             and tuple(map(int, old[2].split("."))) < tuple(map(int, new[2].split("."))),
             "Expected only a compatible Contractor pin update")
-    release = store.GATE["gh_json"](f"repos/forbish/contractor/commits/v{new[2]}")
-    require(release["sha"] == new[1] and release["commit"]["verification"]["verified"] is True,
+    tag = "v" + new[2]
+    release = store.GATE["gh_json"](f"repos/forbish/contractor/releases/tags/{tag}")
+    require(release["tag_name"] == tag and release["immutable"] is True and release["published_at"]
+            and not release["draft"] and not release["prerelease"], "Expected published Contractor release")
+    commit = store.GATE["gh_json"](f"repos/forbish/contractor/commits/{tag}")
+    require(commit["sha"] == new[1] and commit["commit"]["verification"]["verified"] is True,
             "Contractor release revision mismatch")
 
 
@@ -94,6 +98,8 @@ def rollout(previous, source):
                 "Expected the signed, tested rollout squash")
         if files == {CONTRACTOR}:
             require(pr["user"]["id"] == EVIDENCE["RENOVATE"], "Expected Renovate CI update")
+            require(all(git("ls-tree", ref, "--", CONTRACTOR).startswith("100644 blob ")
+                        for ref in (parent, sha)), "Unexpected Contractor workflow mode")
             check_pin(reader(parent)(CONTRACTOR), reader(sha)(CONTRACTOR))
         else:
             require(initial and files == ROLLOUT_FILES and pr["head"]["ref"] == "fix/ci-pin-interval",

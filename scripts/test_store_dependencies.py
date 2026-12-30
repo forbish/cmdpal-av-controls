@@ -298,8 +298,11 @@ class Qualification(unittest.TestCase):
         new = f"        uses: forbish/contractor@{ORIGINAL} # v1.0.27"
         self.responses[f"commits/{SOURCE}/pulls"] = [self.pr]
         self.pr["user"]["id"] = release.EVIDENCE["RENOVATE"]
-        upstream = dict(sha=ORIGINAL, commit=dict(verification=dict(verified=True)))
+        upstream = dict(sha=ORIGINAL, commit=dict(verification=dict(verified=True)), tag_name="v1.0.27",
+                        immutable=True, published_at="today", draft=False, prerelease=False)
         def git(cmd, *args):
+            if cmd == "ls-tree":
+                return "100644 blob " + TREE
             if cmd == "rev-list":
                 return SOURCE if "--reverse" in args else SOURCE + " " + BASE
             if cmd == "rev-parse":
@@ -313,6 +316,10 @@ class Qualification(unittest.TestCase):
             self.assertEqual(release.rollout(BASE, HEAD), [dict(merge=SOURCE, head=HEAD, tree=TREE)])
             with self.assertRaises(ValueError):
                 release.check_pin(old, new + "\npermissions: write-all")
+            upstream["draft"] = True
+            with self.assertRaisesRegex(ValueError, "published Contractor"):
+                release.rollout(BASE, HEAD)
+            upstream["draft"] = False
             upstream["sha"] = PREVIOUS
             with self.assertRaisesRegex(ValueError, "revision mismatch"):
                 release.rollout(BASE, HEAD)
