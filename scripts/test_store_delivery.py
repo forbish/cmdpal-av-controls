@@ -73,10 +73,10 @@ class CandidateTests(unittest.TestCase):
     @patch("store_candidate.github")
     def test_release_trigger(self, github):
         run = dict(head_branch="v1.1.1", head_sha="a" * 40, event="push", conclusion="success",
-                   run_attempt=1, path=".github/workflows/publish-source-release.yml",
+                   run_attempt=1, run_started_at="1", updated_at="3", path=".github/workflows/publish-source-release.yml",
                    head_repository=dict(full_name=build.REPO))
-        release = dict(tag_name="v1.1.1", draft=False, prerelease=False, published_at="today")
-        runs = dict(total_count=1, workflow_runs=[dict(id=42)])
+        release = dict(tag_name="v1.1.1", draft=False, prerelease=False, published_at="2", immutable=True, assets=[])
+        runs = dict(total_count=1, workflow_runs=[dict(id=42, status="completed", conclusion="success")])
         item = dict(name="cmdpal-av-controls-store-candidate", expired=False, id=43)
         artifacts = dict(total_count=1, artifacts=[item])
         github.side_effect = [release, runs, artifacts]
@@ -85,7 +85,7 @@ class CandidateTests(unittest.TestCase):
                        dict(conclusion="failure"), dict(head_repository=dict(full_name="fork"))):
             with self.assertRaises(ValueError):
                 build.release_inputs(dict(run, **change))
-        for bad in (dict(draft=True), dict(prerelease=True), dict(published_at=None)):
+        for bad in (dict(draft=True), dict(prerelease=True), dict(published_at="0"), dict(immutable=False), dict(assets=["extra"])):
             github.side_effect = [dict(release, **bad)]
             with self.assertRaises(ValueError):
                 build.release_inputs(run)
@@ -93,6 +93,30 @@ class CandidateTests(unittest.TestCase):
             github.side_effect = [release, runs, dict(total_count=len(items), artifacts=items)]
             with self.assertRaises(ValueError):
                 build.release_inputs(run)
+
+    def test_delivery_events(self):
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", GITHUB_REPOSITORY=build.REPO,
+                        GITHUB_SHA="sha", GITHUB_EVENT_PATH="event", ALLOWED_OPERATION="tag-release"), \
+                patch.object(build, "github", return_value={"commit": {"sha": "sha"}}), \
+                patch.object(build, "release_inputs", return_value={"operation": "tag-release"}), \
+                patch.object(build, "prepare", return_value=(b"bundle", dict(version="1", digest="abc"))), \
+                patch.object(build.Path, "read_text", return_value='{"workflow_run":{}}'), \
+                patch.object(build.Path, "write_bytes"), patch.object(build.Path, "write_text"), \
+                patch.object(build.Path, "read_bytes", return_value=b"bundle"), \
+                patch.object(store, "store_api"), patch.object(store, "save_receipt"), \
+                patch.object(store, "deliver") as deliver:
+            os.environ.pop("INPUTS", None)
+            for raw in (None, "", "null", "{}"):
+                if raw is not None:
+                    os.environ["INPUTS"] = raw
+                build.main()
+                store.main()
+                self.assertEqual(deliver.call_args.args[1], "tag-release")
+            os.environ["INPUTS"] = '{"operation":"tag-release"}'
+            for event in ("workflow_dispatch", "pull_request"):
+                os.environ["GITHUB_EVENT_NAME"] = event
+                with self.assertRaises(ValueError):
+                    build.event_inputs()
 
     def test_identity(self):
         build.verify_bundle(bundle(), "1.1.0.0")
@@ -294,7 +318,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 3)
 
     def test_cannot_stage_with_unapproved_operation(self):
-        with patch.dict(os.environ, INPUTS='{"operation":"stage"}', ALLOWED_OPERATION=""), \
+        with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', INPUTS='{"operation":"stage"}', ALLOWED_OPERATION=""), \
                 patch.object(store.Path, "read_text", return_value=json.dumps(self.details)), \
                 patch.object(store, "store_api") as api:
             with self.assertRaises(ValueError):

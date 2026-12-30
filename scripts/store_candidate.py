@@ -7,6 +7,7 @@ import os
 import re
 import runpy
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
@@ -103,6 +104,8 @@ def candidate(archive, sha, version, digest):
 def listing_plan(archive, sha):
     renderer = runpy.run_path(str(Path(__file__).with_name("store-listing.py")))
     source = renderer["read_source"]()
+    require(source == json.loads(subprocess.check_output(["git", "show", f"{sha}:store/listing.json"])),
+            "Listing source changed since candidate build")
     fields = json.loads(archive.read(BUNDLE + ".listing.json"))
     require(source["productId"] == PRODUCT and fields == renderer["listing_fields"](),
             "Candidate listing differs from reviewed listing")
@@ -133,11 +136,20 @@ def release_inputs(run):
             and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected release trigger")
     release = github(f"releases/tags/{tag}")
     require(release["tag_name"] == tag and not release["draft"] and not release["prerelease"]
-            and release["published_at"], "Expected published stable release")
-    runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&status=success&per_page=100")
-    require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
+            and release["immutable"] is True and not release["assets"]
+            and run["run_started_at"] <= release["published_at"] <= run["updated_at"],
+            "Expected a new immutable stable source release")
+    for attempt in range(31):
+        runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&per_page=100")
+        require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
+        if runs["workflow_runs"] and all(r["status"] == "completed" for r in runs["workflow_runs"]):
+            break
+        require(attempt < 30, "No completed build within ten minutes")
+        time.sleep(20)
     candidates = []
     for build in runs["workflow_runs"]:
+        if build["conclusion"] != "success":
+            continue
         artifacts = github(f"actions/runs/{number(str(build['id']))}/artifacts")
         require(artifacts["total_count"] == len(artifacts["artifacts"]), "Incomplete artifact history")
         for item in artifacts["artifacts"]:
@@ -180,12 +192,21 @@ def prepare(inputs):
                       build=run_id, artifact=artifact_id, replace=inputs.get("replace_file", ""))
 
 
-def main():
+def event_inputs():
+    event = os.environ["GITHUB_EVENT_NAME"]
+    if event == "workflow_run":
+        return {"operation": "tag-release"}
+    require(event == "workflow_dispatch", "Unexpected delivery event")
     inputs = json.loads(os.environ["INPUTS"])
+    require(inputs["operation"] in ("preview", "stage", "certify", "release"), "Unknown operation")
+    return inputs
+
+
+def main():
+    inputs = event_inputs()
     require(os.environ["GITHUB_REPOSITORY"] == REPO
             and github("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"],
             "Dispatch the current main revision")
-    require(inputs["operation"] in ("preview", "stage", "certify", "release"), "Unknown operation")
     require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
     require(inputs["operation"] not in ("stage", "release") or not inputs.get("stage_run_id"), "Unexpected stage ID")
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":

@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from zipfile import ZipFile, ZipInfo
 
-from store_candidate import BUNDLE, NAME, PRODUCT, PUBLISHER, number, require
+from store_candidate import BUNDLE, NAME, PRODUCT, PUBLISHER, event_inputs, number, require
 
 HOST = "manage.devcenter.microsoft.com"
 APP = f"/v1.0/my/applications/{PRODUCT}"
@@ -245,8 +245,8 @@ def save_receipt(receipt):
 
 
 def main():
-    inputs = json.loads(os.environ["INPUTS"])
-    operation = "tag-release" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run" else inputs["operation"]
+    inputs = event_inputs()
+    operation = inputs["operation"]
     details = json.loads(Path("candidate.json").read_text())
     stage = None
     if inputs.get("stage_run_id"):
