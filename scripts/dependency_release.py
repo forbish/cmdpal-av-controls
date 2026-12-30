@@ -42,7 +42,13 @@ def render(read, previous, tag):
     version = f"{major}.{minor}.{patch + 1}"
     manifest = read(MANIFEST)
     old = tag[1:] + ".0"
-    require(ET.fromstring(manifest).find("{*}Identity").get("Version") == old, "Release already pending")
+    root = ET.fromstring(manifest)
+    identity, = root.findall("{*}Identity")
+    require(root.tag.split("}")[-1] == "Package" and identity.get("Version") == old, "Release already pending")
+    pattern = r'(<Identity\b[^>]*?\sVersion=")' + re.escape(old) + '"'
+    updated_manifest = re.sub(pattern, lambda m: m[1] + version + '.0"', manifest, count=1)
+    identity.set("Version", version + ".0")
+    require(ET.tostring(ET.fromstring(updated_manifest)) == ET.tostring(root), "Unexpected manifest edit")
     before, after = versions(previous), versions(read)
     changes = []
     for name in sorted(after):
@@ -61,7 +67,7 @@ def render(read, previous, tag):
             "Pending release notes require reconciliation")
     updated = CHANGELOG["prepare"](log, "v" + version, tag, REPO, notes)
     require(notes in updated and len(notes) <= 1500, "Unexpected release notes")
-    return "v" + version, {MANIFEST: manifest.replace(f'Version="{old}"', f'Version="{version}.0"', 1), LOG: updated}
+    return "v" + version, {MANIFEST: updated_manifest, LOG: updated}
 
 
 def plan(sha):

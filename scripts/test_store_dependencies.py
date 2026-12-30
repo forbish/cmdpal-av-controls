@@ -18,11 +18,13 @@ class DependencyTests(unittest.TestCase):
         return release.render(self.current.__getitem__, self.base.__getitem__, "v1.1.1")
 
     def test_patch(self):
+        self.current[release.MANIFEST] = '<Package><!-- Version="1.1.1.0" --><Identity Version="1.1.1.0" /></Package>'
         self.assertIsNone(self.render())
         self.current[release.SDK] = '{"sdk":{"version":"10.0.406"}}'
         tag, files = self.render()
         self.assertEqual(tag, "v1.1.2")
-        self.assertIn('Version="1.1.2.0"', files[release.MANIFEST])
+        self.assertEqual(files[release.MANIFEST],
+                         '<Package><!-- Version="1.1.1.0" --><Identity Version="1.1.2.0" /></Package>')
         self.assertIn("- Update .NET SDK 10.0.406.", files[release.LOG])
         self.current.update(files)
         with self.assertRaises(ValueError):
@@ -70,5 +72,10 @@ class DependencyTests(unittest.TestCase):
                 release.plan(sha)
             self.assertFalse(Path(tmp, "output").exists())
             bundle.side_effect = None
+            responses["branches/main"]["commit"]["sha"] = "b" * 40
+            with self.assertRaisesRegex(ValueError, "Main advanced"):
+                release.plan(sha)
+            self.assertFalse(Path(tmp, "output").exists())
+            responses["branches/main"]["commit"]["sha"] = sha
             release.plan(sha)
             self.assertEqual(Path(tmp, "output").read_text(), "tag=v1.1.2\naction=tag\n")
