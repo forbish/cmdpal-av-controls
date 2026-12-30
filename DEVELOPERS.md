@@ -111,6 +111,8 @@ Complete the sequence within the candidate's 14-day lifetime. If main advances, 
 
 ### Recovery
 
+A preview with the original delivery run ID checks the [submission status](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-status-for-an-app-submission), submission and product. Only a matching published ID, bundle filename and version count as channel publication. Recheck pending or changing states. Inspect the encrypted evidence and route failed, cancelled or mismatched results to repair. Verify the intended audience can install the update before closing a security fix.
+
 Inspect the latest receipt and run preview with the same inputs and stage run ID to read that submission, even after an interrupted stage. If the runner died before saving the ID, preview without a stage ID and reconcile the pending submission in Partner Center. If ancestry verification fails, artifacts expired or a commit response was lost, check the exact submission and publishing hold in Partner Center before any further action. Resolve conflicting drafts manually. The workflow never deletes one.
 
 ## Publish a GitHub source release

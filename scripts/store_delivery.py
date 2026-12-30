@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -71,6 +72,25 @@ def submission(api, sid):
     doc = api("GET", SUB + number(sid))
     require(doc["id"] == sid, "Wrong submission")
     return doc
+
+
+def reconcile(api, sid, details):
+    status = api("GET", SUB + number(sid) + "/status")
+    doc = submission(api, sid)
+    published, _ = state(api)
+    current = status["status"]
+    if current != doc["status"]:
+        return doc, "Recheck"
+    if current.endswith("Failed") or current == "Canceled" or status.get("statusDetails", {}).get("errors"):
+        return doc, "Repair"
+    if current != "Published":
+        return doc, "Pending"
+    packages = [p for p in doc["applicationPackages"]
+                if p["fileName"] == f"CmdPalAvControls-{details['digest']}.msixbundle"]
+    if published != sid or len(packages) != 1 or packages[0].get("version") != details["version"] or (
+            packages[0]["fileStatus"] != "Uploaded"):
+        return doc, "Mismatch"
+    return doc, "Published"
 
 
 def settings(doc):
@@ -160,11 +180,18 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
             with ZipFile(io.BytesIO(), "w") as archive:
                 add_listing(deepcopy(published), details["listing"], archive, details["version"])
         sid = (stage and stage["submission"]) or pending
-        doc = submission(api, sid) if sid else published
+        evidence = None
+        if stage and stage.get("submission"):
+            doc, evidence = reconcile(api, sid, details)
+        else:
+            doc = submission(api, sid) if sid else published
         packages = [{k: p.get(k) for k in ("fileName", "version", "fileStatus")}
                     for p in published["applicationPackages"]]
-        save(dict(receipt, inspected=sid or published_id, status=doc["status"],
+        save(dict(receipt, inspected=sid or published_id, evidence=evidence, status=doc["status"],
                   mode=doc.get("targetPublishMode"), packages=packages))
+        if evidence:
+            print(f"Store submission evidence: {evidence}. Customer availability unverified.")
+            require(evidence not in ("Repair", "Mismatch"), "Inspect submission receipt before continuing")
         print(f"Preview fingerprint {plan}")
         print("Pending submission present" if pending else "No pending submission")
         return
@@ -244,6 +271,19 @@ def save_receipt(receipt):
     path.with_suffix(".tmp").replace(path)
 
 
+def follow_publication(api, receipt, save):
+    for attempt in range(6):
+        if attempt:
+            time.sleep(30)
+        doc, evidence = reconcile(api, receipt["submission"], receipt["candidate"])
+        save(dict(receipt, status=doc["status"], evidence=evidence))
+        require(evidence not in ("Repair", "Mismatch"), "Store publication needs reconciliation")
+        if evidence == "Published":
+            print("Store publication confirmed. Customer availability unverified.")
+            return
+    print("::warning::Publication pending. Use preview with this delivery run ID. Do not resubmit.")
+
+
 def main():
     inputs = event_inputs()
     operation = inputs["operation"]
@@ -254,7 +294,7 @@ def main():
         if operation == "preview" and stage["operation"] == "tag-release" and not details["replace"]:
             details["replace"] = stage["candidate"]["replace"]
         require((stage["operation"] == "stage" or
-                 (operation == "preview" and stage["operation"] in ("release", "tag-release")))
+                 (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify")))
                 and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
     if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):
@@ -263,7 +303,11 @@ def main():
             "Environment has not enabled this operation")
     save_receipt(dict(candidate=details, operation=operation, status="Preflight",
                       submission=stage["submission"] if stage else None))
-    deliver(store_api(), operation, details, Path(BUNDLE).read_bytes(), save_receipt, stage, inputs.get("plan_sha256"))
+    api = store_api()
+    deliver(api, operation, details, Path(BUNDLE).read_bytes(), save_receipt, stage, inputs.get("plan_sha256"))
+    if operation in ("tag-release", "release"):
+        receipt = json.loads(crypt(Path("receipt.gpg").read_bytes(), decrypt=True))
+        follow_publication(api, receipt, save_receipt)
 
 
 if __name__ == "__main__":
