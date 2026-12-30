@@ -145,13 +145,15 @@ def release_inputs(run):
                 artifact_id=artifact_id, include_listing=True)
 
 
-def build_ids(sha):
-    for attempt in range(31):
+def build_ids(sha, *, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + 600
+    while True:
         runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&per_page=100")
         require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
         if runs["workflow_runs"] and all(r["status"] == "completed" for r in runs["workflow_runs"]):
             break
-        require(attempt < 30, "No completed build within ten minutes")
+        require(time.monotonic() < deadline, "No completed Store build within the release window")
         time.sleep(20)
     candidates = []
     for build in runs["workflow_runs"]:

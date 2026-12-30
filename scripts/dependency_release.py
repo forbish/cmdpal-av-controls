@@ -7,6 +7,7 @@ import re
 import runpy
 import subprocess
 import sys
+import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -188,9 +189,12 @@ def plan(sha, verify=False):
         require(pr["head"]["ref"] == f"release/dependencies-{new}-{evidence}"
                 and all(git("show", f"{sha}:{p}") == content for p, content in updates.items()),
                 "Unexpected release intent")
-    store.GATE["require_checks"](REPO, sha, store.GATE["release_checks"](), 15368, wait_seconds=240)
+    # The builds run concurrently. Share one window and only recheck before writing.
+    wait = 0 if verify else 40 * 60
+    deadline = time.monotonic() + wait
+    store.GATE["require_checks"](REPO, sha, store.GATE["release_checks"](), 15368, wait_seconds=wait)
     if tagging:
-        run, artifact = store.build_ids(sha)
+        run, artifact = store.build_ids(sha, deadline=deadline)
         store.prepare(dict(operation="preview", source_sha=sha, build_run_id=run,
                            artifact_id=artifact, include_listing=True))
     require(github("branches/main")["commit"]["sha"] == sha, "Main advanced")

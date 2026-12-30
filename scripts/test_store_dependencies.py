@@ -40,6 +40,17 @@ class DependencyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.render()
 
+    def test_slow_store_build_and_expired_window(self):
+        queued = dict(total_count=1, workflow_runs=[dict(status="in_progress")])
+        ready = dict(total_count=1, workflow_runs=[dict(id=1, status="completed", conclusion="success")])
+        artifacts = dict(total_count=1, artifacts=[
+            dict(name="cmdpal-av-controls-store-candidate", id=2, expired=False)])
+        with patch.object(release.store, "github", side_effect=[queued, ready, artifacts, queued]), \
+                patch.object(release.time, "monotonic", return_value=1200), patch.object(release.time, "sleep"):
+            self.assertEqual(release.store.build_ids(SOURCE, deadline=2400), ("1", "2"))
+            with self.assertRaisesRegex(ValueError, "release window"):
+                release.store.build_ids(SOURCE, deadline=1200)
+
     def test_tag_requires_checks_and_bundle(self):
         import tempfile
 
