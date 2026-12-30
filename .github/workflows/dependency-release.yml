@@ -1,14 +1,8 @@
-name: Dependency patch release
+name: Automatic MSIX release
 
 on:
   push:
     branches: [main]
-    paths:
-      - global.json
-      - CmdPalAvControls/AvControlsChecks/packages.lock.json
-      - CmdPalAvControls/Directory.Packages.props
-      - CmdPalAvControls/CmdPalAvControls/packages.lock.json
-      - CmdPalAvControls/CmdPalAvControls/Package.appxmanifest
 
 permissions:
   contents: read

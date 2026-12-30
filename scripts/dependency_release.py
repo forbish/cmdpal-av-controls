@@ -1,4 +1,4 @@
-"""Plan a patch from merged dependencies or verify the resulting metadata merge."""
+"""Plan a release from a protected merge or verify the resulting metadata merge."""
 import base64
 import hashlib
 import json
@@ -28,6 +28,7 @@ def git(*args):
 
 
 EVIDENCE = runpy.run_path(str(Path(__file__).resolve().parents[1] / ".github/scripts/dependency-evidence.py"))
+decide = runpy.run_path(str(Path(__file__).resolve().parents[1] / ".github/scripts/release-choice.py"))["decide"]
 ABSENT = "<absent>"
 
 
@@ -50,11 +51,12 @@ def changes(previous, current):
             if old.get((target, name)) != new.get((target, name))]
 
 
-# The #55 squash pins the reviewed delivery-only history back to v1.1.1.
+# The #56 squash pins the reviewed delivery-only history back to v1.1.1.
 ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
-ROLLOUT_PARENT = "920d0a55bc7c47fa5b413e69960bf80280961732"
+ROLLOUT_PARENT = "a6d7a05d6f9a098504ec617c12bda21890073ce4"
 ROLLOUT_FILES = {
-    ".github/contractor.json5", ".github/workflows/release-source.yml",
+    ".github/contractor.json5", ".github/scripts/release-choice.py",
+    ".github/workflows/build.yml", ".github/workflows/dependency-release.yml",
     "DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py",
 }
 
@@ -72,7 +74,7 @@ def rollout(previous, source):
     pr, = [p for p in github(f"commits/{anchor}/pulls") if p["merge_commit_sha"] == anchor and p["merged_at"]]
     commit = github(f"commits/{anchor}")
     tree = git("rev-parse", anchor + "^{tree}").strip()
-    require(pr["head"]["ref"] == "chore/contractor-dependency-evidence" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
+    require(pr["head"]["ref"] == "feat/reviewed-release-choice" and pr["base"]["ref"] == "main" and pr["base"]["sha"] == ROLLOUT_PARENT
             and pr["base"]["repo"]["full_name"] == pr["head"]["repo"]["full_name"] == REPO
             and pr["merge_commit_sha"] == commit["sha"] == anchor
             and commit["commit"]["verification"]["verified"] is True
@@ -134,10 +136,23 @@ def qualify(previous, source):
 
 
 
-def render(read, previous, tag):
-    major, minor, patch = map(int, CHANGELOG["version_from_tag"](tag).split("."))
-    require(patch < 65535, "Patch overflow")
-    version = f"{major}.{minor}.{patch + 1}"
+def render(read, previous, tag, *, product=False):
+    log = read(LOG)
+    if product:
+        summary = "Improve Audio and Video Controls."
+    else:
+        require(log == previous(LOG), "Pending release notes require reconciliation")
+        rows = changes(previous, read)
+        if not rows:
+            return None
+        values = sorted({f"{name} {new}" for _, name, _, new in rows if new != ABSENT})
+        summary = "Update dependencies for audio and video controls."
+        if values:
+            summary = "Update " + ", ".join(values[:5]) + (" and related dependencies." if len(values) > 5 else ".")
+    choice = decide(CHANGELOG, repository=REPO, previous_tag=tag, before=previous(LOG), current=log,
+                    impact="product" if product else "dependency", summary=summary)
+    version = choice["tag"][1:]
+    require(all(int(n) <= 65535 for n in version.split(".")), "MSIX version overflow")
     manifest = read(MANIFEST)
     old = tag[1:] + ".0"
     root = ET.fromstring(manifest)
@@ -147,45 +162,96 @@ def render(read, previous, tag):
     updated_manifest = re.sub(pattern, lambda m: m[1] + version + '.0"', manifest, count=1)
     identity.set("Version", version + ".0")
     require(ET.tostring(ET.fromstring(updated_manifest)) == ET.tostring(root), "Unexpected manifest edit")
-    rows = changes(previous, read)
-    if not rows:
-        return None
-    values = sorted({f"{name} {new}" for _, name, _, new in rows if new != ABSENT})
-    notes = "- Update dependencies for audio and video controls."
-    if values:
-        notes = "- Update " + ", ".join(values[:5]) + (" and related dependencies." if len(values) > 5 else ".")
-    log = read(LOG)
-    require(not CHANGELOG["has_changes"](CHANGELOG["section_body"](log, CHANGELOG["sections"](log), 0)),
-            "Pending release notes require reconciliation")
-    updated = CHANGELOG["prepare"](log, "v" + version, tag, REPO, notes)
-    require(notes in updated and len(notes) <= 1500, "Unexpected release notes")
-    return "v" + version, {MANIFEST: updated_manifest, LOG: updated}
+    listing = runpy.run_path(str(Path(__file__).with_name("store-listing.py")))
+    log = choice["changelog"]
+    notes = listing["store_notes"](CHANGELOG["section_body"](log, CHANGELOG["sections"](log), 1))
+    require(listing["valid_text"](notes, 1500), "Expected customer-facing Store bullets")
+    return choice["tag"], {MANIFEST: updated_manifest, LOG: choice["changelog"]}
+
+
+def changed(base, source):
+    return set(git("diff", "--no-renames", "--name-only", base, source).splitlines())
+
+
+def product_files(files, read):
+    art = json.loads(read("store/listing.json"))["artwork"]
+    images = {art["windowsAndXbox"], art["posterArt"], art["boxArt"], *art["screenshots"], "assets/store-tile-300.png"}
+    images.update({"store/listing.json", "CmdPalAvControls/Directory.Build.props"})
+    return {p for p in files - DEPENDENCIES if p in images or p.startswith("CmdPalAvControls/CmdPalAvControls/")}
+
+
+def reader(ref):
+    return lambda path: git("show", f"{ref}:{path}")
+
+
+def check_pr(base, source):
+    files = changed(base, source)
+    before, current = reader(base), reader(source)
+    tag = "v" + ET.fromstring(before(MANIFEST)).find("{*}Identity").get("Version").removesuffix(".0")
+    if files == {MANIFEST, LOG}:
+        # The metadata push replays the exact source decision before tagging.
+        product = LOG in changed(base + "^", base)
+        expected = render(before, reader(base + "^"), tag, product=product)
+        require(expected and all(current(p) == data for p, data in expected[1].items()), "Unexpected release metadata")
+        return
+    product = product_files(files, current)
+    if files & DEPENDENCIES and LOG not in files:
+        return  # Direct or repaired updates must pass the independent evidence check on merge.
+    if product or LOG in files:
+        require(product and not files & DEPENDENCIES, "Separate product and dependency changes")
+        require(not files & ROLLOUT_FILES, "Separate product and release control changes")
+        render(current, before, tag, product=True)
+
+
+def product_evidence(previous, source):
+    parent = git("rev-parse", source + "^").strip()
+    baseline = rollout(previous, source)
+    require(git("merge-base", previous, source).strip() == previous, "Release outside source history")
+    pending = changed(previous, parent)
+    require(not (pending & (DEPENDENCIES | {LOG}) or product_files(pending, reader(parent))),
+            "Reconcile earlier product changes")
+    files = changed(parent, source)
+    require(product_files(files, reader(source)) and not files & (DEPENDENCIES | ROLLOUT_FILES), "Expected a separate product change")
+    pr, = [p for p in github(f"commits/{source}/pulls") if p["merged_at"] and p["merge_commit_sha"] == source]
+    head = EVIDENCE["same_project"](pr, 1492858590, "main")
+    commit = github(f"commits/{source}")
+    tree = git("rev-parse", source + "^{tree}").strip()
+    require(pr["base"]["sha"] == parent and len(commit["parents"]) == 1
+            and commit["parents"][0]["sha"] == parent and commit["commit"]["verification"]["verified"] is True
+            and commit["commit"]["tree"]["sha"] == github(f"commits/{head}")["commit"]["tree"]["sha"] == tree,
+            "Expected signed product squash matching the tested tree")
+    job = EVIDENCE["verified_job"](github, 1492858590, pr, ".github/workflows/build.yml", "Test and package (x64)")
+    return hashlib.sha256(json.dumps([previous, source, head, tree, job, baseline], sort_keys=True).encode()).hexdigest()
 
 
 def plan(sha, verify=False):
-    files = set(git("diff", "--name-only", sha + "^", sha).splitlines())
-    require(files & (DEPENDENCIES | {MANIFEST}), "No dependency or version change")
+    files = changed(sha + "^", sha)
+    if not files & (DEPENDENCIES | {MANIFEST, LOG}):
+        require(not verify and not product_files(files, reader(sha)), "Missing release choice")
+        return
     pr, = [p for p in github(f"commits/{sha}/pulls") if p["merged_at"] and p["merge_commit_sha"] == sha
            and p["base"]["ref"] == "main" and p["head"]["repo"]["full_name"] == REPO]
-    tagging = MANIFEST in files
+    tagging = MANIFEST in files and pr["user"]["login"] == os.environ["RELEASE_BOT"]
     if tagging:
-        require(pr["user"]["login"] == os.environ["RELEASE_BOT"], "Reconcile existing release intent")
         require(files == {MANIFEST, LOG}, "Unexpected release PR changes")
+    else:
+        require(files != {MANIFEST, LOG}, "Reconcile existing release intent")
     latest = github("releases/latest")
     require(latest["immutable"] and not latest["prerelease"] and not latest["draft"], "Expected immutable release")
     tag = latest["tag_name"]
     CHANGELOG["version_from_tag"](tag)
     base = git("rev-parse", sha + "^").strip() if tagging else sha
     previous = git("rev-parse", tag + "^{commit}").strip()
-    evidence = qualify(previous, base)
+    product = LOG in changed(base + "^", base)
+    evidence = product_evidence(previous, base) if product else qualify(previous, base)
     if not evidence:
         require(not tagging and not verify, "Release metadata without shipping changes")
         return
-    result = render(lambda p: git("show", f"{base}:{p}"), lambda p: git("show", f"{tag}:{p}"), tag)
+    result = render(reader(base), reader(base + "^" if product else tag), tag, product=product)
     require(result, "No release metadata for qualified update")
     new, updates = result
     if tagging:
-        require(pr["head"]["ref"] == f"release/dependencies-{new}-{evidence}"
+        require(pr["head"]["ref"] == f"release/metadata-{new}-{evidence}"
                 and all(git("show", f"{sha}:{p}") == content for p, content in updates.items()),
                 "Unexpected release intent")
     # The builds run concurrently. Share one window and only recheck before writing.
@@ -210,10 +276,11 @@ def plan(sha, verify=False):
 
 def open_pr(sha, tag):
     previous = github("releases/latest")["tag_name"]
-    version, updates = render(lambda p: git("show", f"{sha}:{p}"), lambda p: git("show", f"{previous}:{p}"), previous)
+    product = LOG in changed(sha + "^", sha)
+    version, updates = render(reader(sha), reader(sha + "^" if product else previous), previous, product=product)
     require(tag == version, "Release advanced")
-    branch = f"release/dependencies-{tag}-{os.environ['EVIDENCE']}"
-    title = "Prepare dependency patch " + tag
+    branch = f"release/metadata-{tag}-{os.environ['EVIDENCE']}"
+    title = "Prepare release " + tag
     require(github("branches/main")["commit"]["sha"] == sha, "Main advanced")
     store.GATE["gh_json"]("-X", "POST", f"repos/{REPO}/git/refs", "-f", "ref=refs/heads/" + branch, "-f", "sha=" + sha)
     payload = dict(branch=dict(repositoryNameWithOwner=REPO, branchName=branch), expectedHeadOid=sha,
@@ -225,12 +292,14 @@ def open_pr(sha, tag):
     oid = head["data"]["createCommitOnBranch"]["commit"]["oid"]
     pr = store.GATE["gh_json"]("-X", "POST", f"repos/{REPO}/pulls", "-f", "head=" + branch,
                               "-f", "base=main", "-f", "title=" + title, "-f",
-                              "body=Generated from merged dependencies at " + sha + ". Verify MSIX and changelog in CI.")
+                              "body=Generated from protected main at " + sha + ". Verify MSIX and changelog in CI.")
     subprocess.run(["gh", "pr", "merge", str(pr["number"]), "--auto", "--squash", "--match-head-commit", oid], check=True)
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "plan":
+    if sys.argv[1] == "check":
+        check_pr(os.environ["BASE_SHA"], "HEAD")
+    elif sys.argv[1] == "plan":
         plan(os.environ["GITHUB_SHA"])
     elif sys.argv[1] == "verify":
         plan(os.environ["GITHUB_SHA"], verify=True)
