@@ -263,9 +263,9 @@ def crypt(data, decrypt=False):
     args = ["gpg", "--batch", "--no-options", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
             "--no-symkey-cache", "--output", "-"]
     args += ["--decrypt"] if decrypt else ["--symmetric", "--s2k-count", "65011712", "--cipher-algo", "AES256"]
-    with tempfile.TemporaryDirectory(prefix="receipt-") as home:
+    with tempfile.TemporaryDirectory(prefix="receipt-", dir=".") as home:
         return subprocess.check_output(args, input=key.encode() + b"\n" + data, stderr=subprocess.PIPE,
-                                       env={**os.environ, "GNUPGHOME": home})
+                                       env={**os.environ, "GNUPGHOME": Path(home).name})
 
 
 def save_receipt(receipt):
