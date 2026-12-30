@@ -188,7 +188,9 @@ def prepare(inputs):
         require(ref.strip() == sha, "Release tag mismatch")
     with download(run_id, artifact_id, "cmdpal-av-controls-store-candidate") as archive:
         data, actual = candidate(archive, sha, version, digest)
-        listing = listing_plan(archive, sha) if inputs.get("include_listing") is True else None
+        # Read-only recovery uses the authenticated listing in the original receipt.
+        inspect = inputs["operation"] == "preview" and inputs.get("stage_run_id")
+        listing = listing_plan(archive, sha) if inputs.get("include_listing") is True and not inspect else None
     return data, dict(listing=listing, product=PRODUCT, sha=sha, version=version, digest=actual,
                       build=run_id, artifact=artifact_id, replace=inputs.get("replace_file", ""))
 

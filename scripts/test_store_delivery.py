@@ -292,7 +292,7 @@ class DeliveryTests(unittest.TestCase):
                 image[field] = "old.png"
 
     def test_automatic_receipt_preview_only(self):
-        receipt = dict(operation="tag-release", candidate=self.details, submission="11")
+        receipt = dict(operation="tag-release", candidate=dict(self.details, listing={"notes": "original"}), submission="11")
         details = dict(self.details, replace="")
         self.draft = dict(self.live, id="11", status="Certification")
         with patch.object(store, "event_inputs", return_value=dict(operation="preview", stage_run_id="5")) as inputs, \
@@ -303,6 +303,13 @@ class DeliveryTests(unittest.TestCase):
                 patch.object(store, "save_receipt", self.receipts.append):
             store.main()
             self.assertEqual(self.receipts[-1]["inspected"], "11")
+            self.assertEqual(self.receipts[-1]["candidate"]["listing"], {"notes": "original"})
+            receipt["candidate"]["digest"] = "changed"
+            store.crypt.return_value = json.dumps(receipt)
+            with self.assertRaisesRegex(ValueError, "Wrong stage run"):
+                store.main()
+            receipt["candidate"]["digest"] = self.details["digest"]
+            store.crypt.return_value = json.dumps(receipt)
             inputs.return_value = dict(operation="certify", stage_run_id="5")
             with self.assertRaisesRegex(ValueError, "Wrong stage run"):
                 store.main()
