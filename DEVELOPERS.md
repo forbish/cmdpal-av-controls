@@ -67,8 +67,6 @@ The JSON contains selected [submission API fields](https://learn.microsoft.com/e
 
 In Partner Center, verify that the listing states the Windows 11 and PowerToys Command Palette Dock requirements, and includes the [privacy policy](PRIVACY.md). Use a manual publishing hold when submission and publication need separate approval. After publication, smoke-test the Store install before adding its product ID to the Command Palette Gallery.
 
-The planned Store workflow has three separate steps. Preview verifies the approved commit, successful build run, artifact ID, bundle digest, package identity, publisher, version and architectures without writes. Stage serializes changes by product, stops on a pending draft and verifies that the new draft preserves listings, prices and unrelated packages. Certify requires explicit approval and read-back of the same draft with `targetPublishMode` set to `Manual`. Record product and submission IDs, commit, digest and status internally. Reconcile interrupted uploads against that receipt before retrying. Publication remains an owner action.
-
 If a local build is interrupted while moving the candidate, inspect `Store/.staging` and `Store/.previous-candidate` before retrying. If `Store/Candidate` is missing, restore the verified prior candidate by renaming `Store/.previous-candidate` to `Candidate`.
 
 ## Deliver a Store update
