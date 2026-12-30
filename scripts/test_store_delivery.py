@@ -59,6 +59,10 @@ class CandidateTests(unittest.TestCase):
         build.verify_stage_run(run, source, inspect=False, reapproved_sha="c" * 40)
         self.assertEqual([call.args[0][-2:] for call in git.call_args_list], [[source, staged], [staged, "HEAD"]])
         build.verify_stage_run(run, source, inspect=True)
+        automatic = dict(run, event="workflow_run")
+        build.verify_stage_run(automatic, source, inspect=True)
+        with self.assertRaises(ValueError):
+            build.verify_stage_run(automatic, source, inspect=False, reapproved_sha="c" * 40)
         for missing_or_stale in ("", staged):
             with self.assertRaises(ValueError):
                 build.verify_stage_run(run, source, inspect=False, reapproved_sha=missing_or_stale)
@@ -69,6 +73,55 @@ class CandidateTests(unittest.TestCase):
         git.side_effect = subprocess.CalledProcessError(1, "git")
         with self.assertRaises(subprocess.CalledProcessError):
             build.verify_stage_run(run, source, inspect=True)
+
+    @patch("store_candidate.github")
+    def test_release_trigger(self, github):
+        run = dict(head_branch="v1.1.1", head_sha="a" * 40, event="push", conclusion="success",
+                   run_attempt=1, run_started_at="1", updated_at="3", path=".github/workflows/publish-source-release.yml",
+                   head_repository=dict(full_name=build.REPO))
+        release = dict(tag_name="v1.1.1", draft=False, prerelease=False, published_at="2", immutable=True, assets=[])
+        runs = dict(total_count=1, workflow_runs=[dict(id=42, status="completed", conclusion="success")])
+        item = dict(name="cmdpal-av-controls-store-candidate", expired=False, id=43)
+        artifacts = dict(total_count=1, artifacts=[item])
+        github.side_effect = [release, runs, artifacts]
+        self.assertEqual(build.release_inputs(run)["artifact_id"], "43")
+        for change in (dict(event="workflow_dispatch"), dict(run_attempt=2), dict(head_branch="main"),
+                       dict(conclusion="failure"), dict(head_repository=dict(full_name="fork"))):
+            with self.assertRaises(ValueError):
+                build.release_inputs(dict(run, **change))
+        for bad in (dict(draft=True), dict(prerelease=True), dict(published_at="0"), dict(immutable=False), dict(assets=["extra"])):
+            github.side_effect = [dict(release, **bad)]
+            with self.assertRaises(ValueError):
+                build.release_inputs(run)
+        for items in ([dict(item, expired=True)], [item, item]):
+            github.side_effect = [release, runs, dict(total_count=len(items), artifacts=items)]
+            with self.assertRaises(ValueError):
+                build.release_inputs(run)
+
+    def test_delivery_events(self):
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", GITHUB_REPOSITORY=build.REPO,
+                        GITHUB_SHA="sha", GITHUB_EVENT_PATH="event", ALLOWED_OPERATION="tag-release"), \
+                patch.object(build, "github", return_value={"commit": {"sha": "sha"}}), \
+                patch.object(build, "release_inputs", return_value={"operation": "tag-release"}), \
+                patch.object(build, "prepare", return_value=(b"bundle", dict(version="1", digest="abc"))), \
+                patch.object(build.Path, "read_text", return_value='{"workflow_run":{}}'), \
+                patch.object(build.Path, "write_bytes"), patch.object(build.Path, "write_text"), \
+                patch.object(build.Path, "read_bytes", return_value=b"bundle"), \
+                patch.object(store, "store_api"), patch.object(store, "save_receipt"), \
+                patch.object(store, "crypt", return_value=b"{}"), patch.object(store, "follow_publication"), \
+                patch.object(store, "deliver") as deliver:
+            os.environ.pop("INPUTS", None)
+            for raw in (None, "", "null", "{}"):
+                if raw is not None:
+                    os.environ["INPUTS"] = raw
+                build.main()
+                store.main()
+                self.assertEqual(deliver.call_args.args[1], "tag-release")
+            os.environ["INPUTS"] = '{"operation":"tag-release"}'
+            for event in ("workflow_dispatch", "pull_request"):
+                os.environ["GITHUB_EVENT_NAME"] = event
+                with self.assertRaises(ValueError):
+                    build.event_inputs()
 
     def test_identity(self):
         build.verify_bundle(bundle(), "1.1.0.0")
@@ -146,6 +199,8 @@ class DeliveryTests(unittest.TestCase):
 
     def api(self, method, path="", payload=None):
         if method == "GET":
+            if path == "/submissions/11/status":
+                return dict(status=self.draft["status"])
             return deepcopy({"": self.app, "/submissions/10": self.live, "/submissions/11": self.draft}[path])
         self.writes.append((method, path))
         if (method, path) == ("POST", "/submissions"):
@@ -155,7 +210,7 @@ class DeliveryTests(unittest.TestCase):
         if (method, path) == ("PUT", "/submissions/11"):
             self.draft = dict(deepcopy(payload), fileUploadUrl="private")
         elif (method, path) == ("POST", "/submissions/11/commit"):
-            self.assertEqual(self.draft["targetPublishMode"], "Manual")
+            self.assertEqual(self.draft["targetPublishMode"], getattr(self, "expected_mode", "Manual"))
             self.draft["status"] = "CommitStarted"
             if self.interrupt == "commit":
                 raise TimeoutError
@@ -175,6 +230,140 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(self.receipts))
         return self.receipts[-1]
 
+    def artwork(self):
+        path = store.Path(__file__).resolve().parents[1] / "assets/store-tile-300.png"
+        self.live["listings"] = {"en-US": {"baseListing": dict(title="AV", keywords=["audio"], images=[
+            dict(imageType="Icon", fileName="old.png", fileStatus="Uploaded"),
+            dict(imageType="MobileScreenshot", fileName="keep.png", fileStatus="Uploaded")])},
+            "fr": {"title": "preserved"}}
+        self.details["listing"] = dict(fields=dict(title="AV", releaseNotes="New icon"),
+                                       images=[dict(role="Icon", path=str(path),
+                                                    digest=hashlib.sha256(path.read_bytes()).hexdigest())])
+        return self.execute("preview")["plan"]
+
+    def release(self, plan):
+        self.expected_mode = "Immediate"
+        store.deliver(self.api, "release", self.details, self.bundle, self.receipts.append, approved_plan=plan)
+
+    def test_release_with_artwork(self):
+        plan = self.artwork()
+        self.assertFalse(self.writes)
+        self.release(plan)
+        base = self.draft["listings"]["en-US"]["baseListing"]
+        self.assertEqual(base["releaseNotes"], "New icon")
+        self.assertEqual(base["keywords"], ["audio"])
+        self.assertEqual(self.draft["listings"]["fr"], self.live["listings"]["fr"])
+        self.assertEqual([i["fileStatus"] for i in base["images"]], ["PendingDelete", "Uploaded", "PendingUpload"])
+        with ZipFile(io.BytesIO(self.data)) as archive:
+            png = archive.read(base["images"][-1]["fileName"])
+            self.assertEqual(hashlib.sha256(png).hexdigest(), self.details["listing"]["images"][0]["digest"])
+        self.assertEqual(self.receipts[-1]["status"], "CommitStarted")
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_automatic_release(self):
+        self.artwork()
+        self.expected_mode = "Immediate"
+        with self.assertRaises(ValueError):
+            self.execute("tag-release")
+        self.assertFalse(self.writes)
+        self.live["applicationPackages"].pop()
+        self.details["replace"] = ""
+        self.assertEqual(self.execute("tag-release")["status"], "CommitStarted")
+        with self.assertRaises(ValueError):
+            self.execute("tag-release")
+        self.assertEqual(len(self.writes), 3)
+
+    def test_only_new_image_ids_can_change(self):
+        self.artwork()
+        draft = dict(deepcopy(self.live), status="PendingCommit")
+        images = draft["listings"]["en-US"]["baseListing"]["images"]
+        images[0]["fileStatus"] = "PendingUpload"
+        expected = deepcopy(draft)
+        images[0]["id"] = "new"
+        store.verify_draft(draft, expected, expected["applicationPackages"])
+        for image, field in ((images[0], "fileName"), (images[1], "id")):
+            image[field] = "changed"
+            with self.assertRaises(ValueError):
+                store.verify_draft(draft, expected, expected["applicationPackages"])
+            image.pop(field)
+            if field == "fileName":
+                image[field] = "old.png"
+
+    def test_automatic_receipt_preview_only(self):
+        receipt = dict(operation="tag-release", candidate=dict(self.details, listing={"notes": "original"}), submission="11")
+        details = dict(self.details, replace="")
+        self.draft = dict(self.live, id="11", status="Certification")
+        with patch.object(store, "event_inputs", return_value=dict(operation="preview", stage_run_id="5")) as inputs, \
+                patch.object(store.Path, "read_text", return_value=json.dumps(details)), \
+                patch.object(store.Path, "read_bytes", return_value=self.bundle), \
+                patch.object(store, "crypt", return_value=json.dumps(receipt)), \
+                patch.object(store, "store_api", return_value=self.api), \
+                patch.object(store, "save_receipt", self.receipts.append):
+            store.main()
+            self.assertEqual(self.receipts[-1]["inspected"], "11")
+            self.assertEqual(self.receipts[-1]["candidate"]["listing"], {"notes": "original"})
+            receipt["candidate"]["digest"] = "changed"
+            store.crypt.return_value = json.dumps(receipt)
+            with self.assertRaisesRegex(ValueError, "Wrong stage run"):
+                store.main()
+            receipt["candidate"]["digest"] = self.details["digest"]
+            store.crypt.return_value = json.dumps(receipt)
+            inputs.return_value = dict(operation="certify", stage_run_id="5")
+            with self.assertRaisesRegex(ValueError, "Wrong stage run"):
+                store.main()
+            self.assertFalse(self.writes)
+
+    @patch("store_delivery.time.sleep")
+    def test_bounded_followup(self, sleep):
+        stage = self.execute("stage")
+        self.draft["status"] = "Certification"
+        store.follow_publication(self.api, stage, self.receipts.append)
+        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual(self.receipts[-1]["evidence"], "Pending")
+        self.assertEqual(len(self.writes), 2)
+
+    def test_publication_evidence(self):
+        stage = self.execute("stage")
+        self.draft["status"] = "Publishing"
+        self.assertEqual(self.execute("preview", stage)["evidence"], "Pending")
+        self.draft["status"] = "Published"
+        new = self.draft["applicationPackages"][-1]
+        new.update(version=self.details["version"], fileStatus="Uploaded")
+        with self.assertRaises(ValueError):
+            self.execute("preview", stage)
+        self.app.update(lastPublishedApplicationSubmission=dict(id="11"), pendingApplicationSubmission=None)
+        self.assertEqual(self.execute("preview", stage)["evidence"], "Published")
+        new["version"] = "0.0.1.0"
+        with self.assertRaises(ValueError):
+            self.execute("preview", stage)
+        for status in ("CertificationFailed", "Canceled"):
+            self.draft["status"] = status
+            with self.assertRaises(ValueError):
+                self.execute("preview", stage)
+            self.assertEqual(self.receipts[-1]["evidence"], "Repair")
+        self.assertEqual(len(self.writes), 2)
+
+    def test_release_drift(self):
+        plan = self.artwork()
+        self.live["pricing"]["priceId"] = "changed"
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.details["listing"]["images"][0]["digest"] = "wrong"
+        with self.assertRaises(ValueError):
+            self.release(store.fingerprint(self.live, self.details))
+        self.assertFalse(self.writes)
+
+    def test_release_interrupted(self):
+        plan = self.artwork()
+        self.interrupt = "upload"
+        with self.assertRaises(TimeoutError):
+            self.release(plan)
+        with self.assertRaises(ValueError):
+            self.release(plan)
+        self.assertEqual(len(self.writes), 2)
+
     def test_lifecycle(self):
         self.execute("preview")
         self.assertFalse(self.writes)
@@ -190,7 +379,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 3)
 
     def test_cannot_stage_with_unapproved_operation(self):
-        with patch.dict(os.environ, INPUTS='{"operation":"stage"}', ALLOWED_OPERATION=""), \
+        with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', INPUTS='{"operation":"stage"}', ALLOWED_OPERATION=""), \
                 patch.object(store.Path, "read_text", return_value=json.dumps(self.details)), \
                 patch.object(store, "store_api") as api:
             with self.assertRaises(ValueError):

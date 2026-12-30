@@ -1,15 +1,25 @@
 name: Store delivery
-run-name: Store ${{ inputs.operation }} for build ${{ inputs.build_run_id }} artifact ${{ inputs.artifact_id }}
+run-name: Store ${{ github.event.workflow_run.head_branch || inputs.operation }} ${{ inputs.build_run_id }}
 
 on:
+  workflow_run:
+    workflows: [Publish GitHub source release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       operation:
-        description: Preview, stage a package-only draft, or request certification with manual publishing
+        description: Preview, stage or certify manually, or release with automatic publication after certification
         type: choice
-        options: [preview, stage, certify]
+        options: [preview, stage, certify, release]
         default: preview
         required: true
+      include_listing:
+        description: Replace en-US copy, release notes, desktop screenshots, logos and promotional art
+        type: boolean
+        default: false
+      plan_sha256:
+        description: Approved preview fingerprint (required for release or listing writes)
+        type: string
       source_sha:
         description: Reviewed full commit SHA on main
         type: string
@@ -32,7 +42,7 @@ on:
         description: Successful stage run ID (required to certify, optional to inspect)
         type: string
       reapproved_sha:
-        description: If main advanced since staging, preview first then approve the new full main SHA for certification
+        description: Reviewed main SHA when control revision differs from candidate or stage
         type: string
 
 permissions:
@@ -49,7 +59,11 @@ jobs:
     if: >-
       github.repository == 'forbish/cmdpal-av-controls' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.run_attempt == 1
+      github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.run_attempt == 1))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     environment: store-submission

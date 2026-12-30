@@ -1,4 +1,4 @@
-"""Package-only Store pilot. Never publish, delete a draft or retry a write."""
+"""Protected Store delivery. Never delete a draft or retry a write."""
 
 import hashlib
 import http.client
@@ -8,12 +8,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from zipfile import ZipFile, ZipInfo
 
-from store_candidate import BUNDLE, NAME, PRODUCT, PUBLISHER, number, require
+from store_candidate import BUNDLE, NAME, PRODUCT, PUBLISHER, event_inputs, number, require
 
 HOST = "manage.devcenter.microsoft.com"
 APP = f"/v1.0/my/applications/{PRODUCT}"
@@ -73,6 +74,25 @@ def submission(api, sid):
     return doc
 
 
+def reconcile(api, sid, details):
+    status = api("GET", SUB + number(sid) + "/status")
+    doc = submission(api, sid)
+    published, _ = state(api)
+    current = status["status"]
+    if current != doc["status"]:
+        return doc, "Recheck"
+    if current.endswith("Failed") or current == "Canceled" or status.get("statusDetails", {}).get("errors"):
+        return doc, "Repair"
+    if current != "Published":
+        return doc, "Pending"
+    packages = [p for p in doc["applicationPackages"]
+                if p["fileName"] == f"CmdPalAvControls-{details['digest']}.msixbundle"]
+    if published != sid or len(packages) != 1 or packages[0].get("version") != details["version"] or (
+            packages[0]["fileStatus"] != "Uploaded"):
+        return doc, "Mismatch"
+    return doc, "Published"
+
+
 def settings(doc):
     # Compare every inherited field except server-managed submission state.
     ignored = {"id", "status", "statusDetails", "fileUploadUrl", "targetPublishMode",
@@ -96,6 +116,13 @@ def replacement(published, details):
 
 
 def verify_draft(doc, published, packages):
+    doc = deepcopy(doc)
+    for locale, listing in published["listings"].items():
+        wanted = listing.get("baseListing", {}).get("images", [])
+        actual = doc["listings"].get(locale, {}).get("baseListing", {}).get("images", [])
+        for received, expected in zip(actual, wanted):
+            if expected["fileStatus"] == "PendingUpload" and "id" not in expected:
+                received.pop("id", None)
     require(doc["status"] == "PendingCommit" and not doc.get("statusDetails", {}).get("errors")
             and settings(doc) == settings(published), "Draft is unavailable or metadata changed")
     actual = sorted(doc["applicationPackages"], key=lambda p: p["fileName"])
@@ -107,29 +134,84 @@ def verify_draft(doc, published, packages):
                 "Unexpected package changes")
 
 
-def deliver(api, operation, details, bundle, save, stage=None):
-    require(operation in ("preview", "stage", "certify"), "Invalid operation")
+def add_listing(expected, plan, archive, version):
+    locale, = [key for key in expected["listings"] if key.lower() == "en-us"]
+    base = expected["listings"][locale]["baseListing"]
+    require(base["title"] == plan["fields"]["title"], "Unexpected Store title")
+    base.update(plan["fields"])
+    roles = {image["role"] for image in plan["images"]}
+    images = base["images"]
+    for old in images:
+        if old["imageType"] in roles:
+            require(old["fileStatus"] == "Uploaded", "Unexpected image state")
+            old["fileStatus"] = "PendingDelete"
+    for image in plan["images"]:
+        data = Path(image["path"]).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == image["digest"], "Changed listing image")
+        name = version + "-" + image["digest"] + ".png"
+        require(all(old["fileName"] != name for old in images), "Duplicate image name")
+        archive.writestr(ZipInfo(name), data)
+        images.append(dict(imageType=image["role"], fileName=name, fileStatus="PendingUpload", description=""))
+
+
+def fingerprint(published, details):
+    baseline = dict(id=published["id"], settings=settings(published), packages=published["applicationPackages"],
+                    candidate={k: v for k, v in details.items() if k != "replace"})
+    return hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest()
+
+
+def deliver(api, operation, details, bundle, save, stage=None, approved_plan=None):
+    require(operation in ("preview", "stage", "certify", "release", "tag-release"), "Invalid operation")
     published_id, pending = state(api)
     published = submission(api, published_id)
-    receipt = dict(candidate=details, operation=operation, published=published_id, submission=pending)
+    if operation == "tag-release":
+        require(details.get("listing") and not pending and stage is None, "Unexpected release state")
+        old, = published["applicationPackages"]
+        details = dict(details, replace=old["fileName"])
+        require(published["status"] == "Published", "No stable published baseline")
+    plan = fingerprint(published, details)
+    mode = "Immediate" if operation in ("release", "tag-release") else "Manual"
+    creating = operation in ("stage", "release", "tag-release")
+    if operation not in ("preview", "tag-release") and (details.get("listing") or operation == "release"):
+        require(approved_plan == plan, "Preview differs from approved plan")
+    receipt = dict(plan=plan, candidate=details, operation=operation, published=published_id, submission=pending)
     if operation == "preview":
+        if details.get("listing") and not pending and not stage:
+            with ZipFile(io.BytesIO(), "w") as archive:
+                add_listing(deepcopy(published), details["listing"], archive, details["version"])
         sid = (stage and stage["submission"]) or pending
-        doc = submission(api, sid) if sid else published
+        evidence = None
+        if stage and stage.get("submission"):
+            doc, evidence = reconcile(api, sid, details)
+        else:
+            doc = submission(api, sid) if sid else published
         packages = [{k: p.get(k) for k in ("fileName", "version", "fileStatus")}
                     for p in published["applicationPackages"]]
-        save(dict(receipt, inspected=sid or published_id, status=doc["status"],
+        save(dict(receipt, inspected=sid or published_id, evidence=evidence, status=doc["status"],
                   mode=doc.get("targetPublishMode"), packages=packages))
+        if evidence:
+            print(f"Store submission evidence: {evidence}. Customer availability unverified.")
+            require(evidence not in ("Repair", "Mismatch"), "Inspect submission receipt before continuing")
+        print(f"Preview fingerprint {plan}")
         print("Pending submission present" if pending else "No pending submission")
         return
 
     require(hashlib.sha256(bundle).hexdigest() == details["digest"], "Bundle changed")
     packages = replacement(published, details)
+    expected = deepcopy(published)
     buffer = io.BytesIO()
     with ZipFile(buffer, "w") as archive:
         archive.writestr(ZipInfo(packages[-1]["fileName"]), bundle)
+        if details.get("listing"):
+            add_listing(expected, details["listing"], archive, details["version"])
     data = buffer.getvalue()
-    if operation == "stage":
+    if creating:
         require(pending is None and stage is None, "Existing draft or stage reference")
+        if operation == "tag-release":
+            save(dict(receipt, status="PlanVerified"))
+            require(state(api) == (published_id, None)
+                    and fingerprint(submission(api, published_id), details) == plan,
+                    "Store baseline changed before creation")
         save(dict(receipt, status="CreateRequested"))
         pending = number(api("POST", "/submissions")["id"])
         receipt["submission"] = pending
@@ -137,7 +219,7 @@ def deliver(api, operation, details, bundle, save, stage=None):
         require(state(api) == (published_id, pending), "Draft changed during creation")
         draft = submission(api, pending)
         verify_draft(draft, published, published["applicationPackages"])
-        draft.update(applicationPackages=packages, targetPublishMode="Manual")
+        draft.update(applicationPackages=packages, listings=expected["listings"], targetPublishMode=mode)
         draft.pop("targetPublishDate", None)
         draft.pop("fileUploadUrl", None)
         save(dict(receipt, status="UpdateRequested"))
@@ -149,27 +231,28 @@ def deliver(api, operation, details, bundle, save, stage=None):
     def read_back():
         require(state(api) == (published_id, pending), "Published or pending submission changed")
         doc = submission(api, pending)
-        verify_draft(doc, published, packages)
-        require(doc["targetPublishMode"] == "Manual", "Manual hold missing")
+        verify_draft(doc, expected, packages)
+        require(doc["targetPublishMode"] == mode, "Publishing mode changed")
         return doc
 
     draft = read_back()
-    if operation == "stage":
+    if creating:
         save(dict(receipt, status="UploadRequested"))
         blob("PUT", draft["fileUploadUrl"], data)
     require(blob("GET", draft["fileUploadUrl"]) == data, "Staged archive mismatch")
     read_back()
-    if operation == "stage":
+    if creating:
         save(dict(receipt, status="UploadVerified"))
-        return
+        if operation == "stage":
+            return
 
     save(dict(receipt, status="CommitRequested"))
     api("POST", SUB + pending + "/commit")
     save(dict(receipt, status="CommitAccepted"))
     committed = submission(api, pending)
     save(dict(receipt, status=committed["status"], mode=committed["targetPublishMode"]))
-    require(committed["targetPublishMode"] == "Manual" and committed["status"] in
-            ("CommitStarted", "PreProcessing", "Certification", "PendingPublication"),
+    require(committed["targetPublishMode"] == mode and committed["status"] in
+            ("CommitStarted", "PreProcessing", "Certification", "PendingPublication", "Publishing", "Published"),
             "Check certification status manually")
 
 
@@ -188,20 +271,45 @@ def save_receipt(receipt):
     path.with_suffix(".tmp").replace(path)
 
 
+def follow_publication(api, receipt, save):
+    for attempt in range(6):
+        if attempt:
+            time.sleep(30)
+        doc, evidence = reconcile(api, receipt["submission"], receipt["candidate"])
+        save(dict(receipt, status=doc["status"], evidence=evidence))
+        require(evidence not in ("Repair", "Mismatch"), "Store publication needs reconciliation")
+        if evidence == "Published":
+            print("Store publication confirmed. Customer availability unverified.")
+            return
+    print("::warning::Publication pending. Use preview with this delivery run ID. Do not resubmit.")
+
+
 def main():
-    inputs = json.loads(os.environ["INPUTS"])
+    inputs = event_inputs()
     operation = inputs["operation"]
     details = json.loads(Path("candidate.json").read_text())
     stage = None
     if inputs.get("stage_run_id"):
         stage = json.loads(crypt(Path("stage.gpg").read_bytes(), decrypt=True))
-        require(stage["operation"] == "stage" and stage["candidate"] == details, "Wrong stage run")
+        if operation == "preview":
+            details["listing"] = stage["candidate"].get("listing")
+            if not details["replace"]:
+                details["replace"] = stage["candidate"]["replace"]
+        require((stage["operation"] == "stage" or
+                 (operation == "preview" and stage["operation"] in ("release", "tag-release", "certify")))
+                and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
+    if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):
+        operation = "preview"
     require(operation == "preview" or os.environ.get("ALLOWED_OPERATION") == operation,
             "Environment has not enabled this operation")
     save_receipt(dict(candidate=details, operation=operation, status="Preflight",
                       submission=stage["submission"] if stage else None))
-    deliver(store_api(), operation, details, Path(BUNDLE).read_bytes(), save_receipt, stage)
+    api = store_api()
+    deliver(api, operation, details, Path(BUNDLE).read_bytes(), save_receipt, stage, inputs.get("plan_sha256"))
+    if operation in ("tag-release", "release"):
+        receipt = json.loads(crypt(Path("receipt.gpg").read_bytes(), decrypt=True))
+        follow_publication(api, receipt, save_receipt)
 
 
 if __name__ == "__main__":

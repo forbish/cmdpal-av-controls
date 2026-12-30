@@ -7,6 +7,7 @@ import os
 import re
 import runpy
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
@@ -35,7 +36,9 @@ def github(path):
 
 def verify_run(run, workflow, sha, inspect=False):
     require(run["path"] == f".github/workflows/{workflow}.yml"
-            and run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
+            and (run["event"] == "workflow_dispatch" or (workflow == "store-build" and run["event"] == "push")
+                 or (inspect and workflow == "store-delivery" and run["event"] == "workflow_run"))
+            and run["head_branch"] == "main"
             and run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
             and run["status"] == "completed" and (inspect or run["conclusion"] == "success"),
             "Unexpected workflow, repository, commit or run result")
@@ -99,12 +102,74 @@ def candidate(archive, sha, version, digest):
     return data, actual
 
 
+def listing_plan(archive, sha):
+    renderer = runpy.run_path(str(Path(__file__).with_name("store-listing.py")))
+    source = renderer["read_source"]()
+    require(source == json.loads(subprocess.check_output(["git", "show", f"{sha}:store/listing.json"])),
+            "Listing source changed since candidate build")
+    fields = json.loads(archive.read(BUNDLE + ".listing.json"))
+    require(source["productId"] == PRODUCT and fields == renderer["listing_fields"](),
+            "Candidate listing differs from reviewed listing")
+    art = source["artwork"]
+    images = []
+    for role, paths in (("Screenshot", art["screenshots"]), ("StoreLogoSquare", [art["boxArt"]]),
+                        ("StoreLogo9x16", [art["posterArt"]]), ("PromotionalArt16x9", [art["windowsAndXbox"]]),
+                        ("Icon", ["assets/store-tile-300.png"])):
+        for path in paths:
+            data = (renderer["ROOT"] / path).read_bytes()
+            require(data == subprocess.check_output(["git", "show", f"{sha}:{path}"]), "Artwork changed")
+            if role == "Icon":
+                require(data[16:24] == (300).to_bytes(4, "big") * 2, "Invalid tile dimensions")
+            images.append(dict(role=role, path=path, digest=hashlib.sha256(data).hexdigest()))
+    listing = fields["listings"]["en-us"]["baseListing"]
+    require(set(listing) == {"title", "copyrightAndTrademarkInfo", "description", "shortDescription",
+                             "features", "releaseNotes"}, "Unexpected listing fields")
+    return dict(fields=listing, images=images)
+
+
+def release_inputs(run):
+    tag = run["head_branch"]
+    sha = run["head_sha"]
+    require(run["path"] == ".github/workflows/publish-source-release.yml"
+            and run["head_repository"]["full_name"] == REPO and run["event"] == "push"
+            and run["conclusion"] == "success" and run["run_attempt"] == 1
+            and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+            and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected release trigger")
+    release = github(f"releases/tags/{tag}")
+    require(release["tag_name"] == tag and not release["draft"] and not release["prerelease"]
+            and release["immutable"] is True and not release["assets"]
+            and run["run_started_at"] <= release["published_at"] <= run["updated_at"],
+            "Expected a new immutable stable source release")
+    for attempt in range(31):
+        runs = github(f"actions/workflows/store-build.yml/runs?head_sha={sha}&branch=main&per_page=100")
+        require(runs["total_count"] == len(runs["workflow_runs"]), "Incomplete candidate history")
+        if runs["workflow_runs"] and all(r["status"] == "completed" for r in runs["workflow_runs"]):
+            break
+        require(attempt < 30, "No completed build within ten minutes")
+        time.sleep(20)
+    candidates = []
+    for build in runs["workflow_runs"]:
+        if build["conclusion"] != "success":
+            continue
+        artifacts = github(f"actions/runs/{number(str(build['id']))}/artifacts")
+        require(artifacts["total_count"] == len(artifacts["artifacts"]), "Incomplete artifact history")
+        for item in artifacts["artifacts"]:
+            if item["name"] == "cmdpal-av-controls-store-candidate" and not item["expired"]:
+                candidates.append((str(build["id"]), str(item["id"])))
+    require(len(candidates) == 1, "Need one completed, unexpired candidate on the release commit")
+    build_id, artifact_id = candidates[0]
+    return dict(operation="tag-release", source_sha=sha, tag=tag, build_run_id=build_id,
+                artifact_id=artifact_id, include_listing=True)
+
+
 def prepare(inputs):
     sha = inputs["source_sha"]
     require(re.fullmatch("[0-9a-f]{40}", sha), "Expected full source SHA")
     run_id = number(inputs["build_run_id"])
     artifact_id = number(inputs["artifact_id"])
-    verify_run(github(f"actions/runs/{run_id}"), "store-build", sha)
+    run = github(f"actions/runs/{run_id}")
+    verify_run(run, "store-build", sha)
+    require(run["run_attempt"] == 1, "Expected original build attempt")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
     path = "CmdPalAvControls/CmdPalAvControls/Package.appxmanifest"
     xml = subprocess.check_output(["git", "show", f"{sha}:{path}"])
@@ -112,25 +177,43 @@ def prepare(inputs):
     GATE["require_checks"](REPO, sha, GATE["release_checks"](), 15368)
     digest = inputs.get("sha256", "")
     if inputs["operation"] != "preview":
-        require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
+        if inputs["operation"] in ("stage", "release") and sha != os.environ["GITHUB_SHA"]:
+            require(inputs.get("reapproved_sha") == os.environ["GITHUB_SHA"], "Review current main")
+        if inputs["operation"] != "tag-release":
+            require(digest and inputs.get("replace_file"), "Approve a digest and existing package")
         require(re.fullmatch(r"\d+\.\d+\.\d+\.0", version), "Invalid release version")
         tag = "v" + version[:-2]
+        require(inputs.get("tag", tag) == tag, "Release version differs from manifest")
         ref = subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True)
         require(ref.strip() == sha, "Release tag mismatch")
     with download(run_id, artifact_id, "cmdpal-av-controls-store-candidate") as archive:
         data, actual = candidate(archive, sha, version, digest)
-    return data, dict(product=PRODUCT, sha=sha, version=version, digest=actual,
+        # Read-only recovery uses the authenticated listing in the original receipt.
+        inspect = inputs["operation"] == "preview" and inputs.get("stage_run_id")
+        listing = listing_plan(archive, sha) if inputs.get("include_listing") is True and not inspect else None
+    return data, dict(listing=listing, product=PRODUCT, sha=sha, version=version, digest=actual,
                       build=run_id, artifact=artifact_id, replace=inputs.get("replace_file", ""))
 
 
-def main():
+def event_inputs():
+    event = os.environ["GITHUB_EVENT_NAME"]
+    if event == "workflow_run":
+        return {"operation": "tag-release"}
+    require(event == "workflow_dispatch", "Unexpected delivery event")
     inputs = json.loads(os.environ["INPUTS"])
+    require(inputs["operation"] in ("preview", "stage", "certify", "release"), "Unknown operation")
+    return inputs
+
+
+def main():
+    inputs = event_inputs()
     require(os.environ["GITHUB_REPOSITORY"] == REPO
             and github("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"],
             "Dispatch the current main revision")
-    require(inputs["operation"] in ("preview", "stage", "certify"), "Unknown operation")
     require(inputs["operation"] != "certify" or inputs.get("stage_run_id"), "Missing stage ID")
-    require(inputs["operation"] != "stage" or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    require(inputs["operation"] not in ("stage", "release") or not inputs.get("stage_run_id"), "Unexpected stage ID")
+    if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+        inputs = release_inputs(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"])
     data, details = prepare(inputs)
     print(f"Verified {details['version']} SHA-256 {details['digest']}")
     if inputs.get("stage_run_id"):

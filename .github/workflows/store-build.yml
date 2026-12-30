@@ -1,6 +1,9 @@
 name: Store candidate build
 
 on:
+  push:
+    branches: [main]
+    paths: ['CmdPalAvControls/CmdPalAvControls/Package.appxmanifest']
   workflow_dispatch:
     inputs:
       trial:
