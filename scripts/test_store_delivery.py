@@ -228,8 +228,11 @@ class DeliveryTests(unittest.TestCase):
     def test_resume_only_untouched_created_release(self):
         self.expected_mode = "Immediate"
         self.live["targetPublishMode"] = "Manual"
+        self.live["friendlyName"] = "Submission 1"
         self.api("POST", "/submissions")
+        self.draft["friendlyName"] = "Submission 2"
         plan = store.fingerprint(self.live, self.details)
+        self.assertNotEqual(plan, store.fingerprint(dict(self.live, friendlyName="changed"), self.details))
         original = dict(plan=plan, candidate=self.details, operation="release",
                         published="10", submission="11", status="Created")
 
@@ -246,6 +249,12 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.writes, [("POST", "/submissions")])
         self.draft["pricing"] = self.live["pricing"]
         resume(original)
+        self.assertEqual(self.draft["friendlyName"], "Submission 2")
+        self.draft["status"] = "PendingCommit"
+        changed = dict(original, status="UpdateRequested")
+        self.assertEqual(self.execute("preview", changed)["differences"], [])
+        with self.assertRaises(ValueError):
+            resume(changed)
         with self.assertRaises(ValueError):
             resume(original)
         self.assertEqual(self.writes, [("POST", "/submissions"), ("PUT", "/submissions/11"),

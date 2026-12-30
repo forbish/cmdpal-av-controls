@@ -135,6 +135,14 @@ def draft_differences(expected, actual, path=""):
     return [path]
 
 
+def inherited_settings(doc):
+    # Partner Center assigns each submission a new label. Keep it in the
+    # published fingerprint so existing encrypted release plans stay valid.
+    result = settings(doc)
+    result.pop("friendlyName", None)
+    return result
+
+
 def verify_draft(doc, published, packages):
     doc = deepcopy(doc)
     for locale, listing in published["listings"].items():
@@ -144,7 +152,7 @@ def verify_draft(doc, published, packages):
             if expected["fileStatus"] == "PendingUpload" and "id" not in expected:
                 received.pop("id", None)
     require(doc["status"] == "PendingCommit" and not doc.get("statusDetails", {}).get("errors")
-            and settings(doc) == settings(published), "Draft is unavailable or metadata changed")
+            and inherited_settings(doc) == inherited_settings(published), "Draft is unavailable or metadata changed")
     actual = sorted(doc["applicationPackages"], key=lambda p: p["fileName"])
     expected = sorted(packages, key=lambda p: p["fileName"])
     require(len(actual) == len(expected), "Package count changed")
@@ -207,9 +215,15 @@ def deliver(api, operation, details, bundle, save, stage=None, approved_plan=Non
             doc = submission(api, sid) if sid else published
         packages = [{k: p.get(k) for k in ("fileName", "version", "fileStatus")}
                     for p in published["applicationPackages"]]
-        if stage and stage.get("status") == "Created" and pending and sid == pending:
-            receipt["differences"] = draft_differences(settings(published), settings(doc))
-            receipt["differences"] += draft_differences(published["applicationPackages"],
+        if stage and stage.get("status") in ("Created", "UpdateRequested") and pending and sid == pending:
+            expected = deepcopy(published)
+            if stage["status"] == "UpdateRequested":
+                expected["applicationPackages"] = replacement(published, details)
+                if details.get("listing"):
+                    with ZipFile(io.BytesIO(), "w") as archive:
+                        add_listing(expected, details["listing"], archive, details["version"])
+            receipt["differences"] = draft_differences(inherited_settings(expected), inherited_settings(doc))
+            receipt["differences"] += draft_differences(expected["applicationPackages"],
                                                         doc["applicationPackages"], "/applicationPackages")
             receipt["errors"] = bool(doc.get("statusDetails", {}).get("errors"))
         save(dict(receipt, inspected=sid or published_id, evidence=evidence, status=doc["status"],
