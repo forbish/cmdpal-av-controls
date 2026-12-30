@@ -251,7 +251,10 @@ def main():
     stage = None
     if inputs.get("stage_run_id"):
         stage = json.loads(crypt(Path("stage.gpg").read_bytes(), decrypt=True))
-        require((stage["operation"] == "stage" or (operation == "preview" and stage["operation"] == "release"))
+        if operation == "preview" and stage["operation"] == "tag-release" and not details["replace"]:
+            details["replace"] = stage["candidate"]["replace"]
+        require((stage["operation"] == "stage" or
+                 (operation == "preview" and stage["operation"] in ("release", "tag-release")))
                 and stage["candidate"] == details, "Wrong stage run")
     require(operation != "certify" or stage, "Missing approved stage")
     if operation == "tag-release" and not os.environ.get("ALLOWED_OPERATION"):

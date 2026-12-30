@@ -36,7 +36,8 @@ def github(path):
 
 def verify_run(run, workflow, sha, inspect=False):
     require(run["path"] == f".github/workflows/{workflow}.yml"
-            and (run["event"] == "workflow_dispatch" or (workflow == "store-build" and run["event"] == "push"))
+            and (run["event"] == "workflow_dispatch" or (workflow == "store-build" and run["event"] == "push")
+                 or (inspect and workflow == "store-delivery" and run["event"] == "workflow_run"))
             and run["head_branch"] == "main"
             and run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
             and run["status"] == "completed" and (inspect or run["conclusion"] == "success"),

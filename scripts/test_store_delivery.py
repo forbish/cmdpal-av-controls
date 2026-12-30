@@ -59,6 +59,10 @@ class CandidateTests(unittest.TestCase):
         build.verify_stage_run(run, source, inspect=False, reapproved_sha="c" * 40)
         self.assertEqual([call.args[0][-2:] for call in git.call_args_list], [[source, staged], [staged, "HEAD"]])
         build.verify_stage_run(run, source, inspect=True)
+        automatic = dict(run, event="workflow_run")
+        build.verify_stage_run(automatic, source, inspect=True)
+        with self.assertRaises(ValueError):
+            build.verify_stage_run(automatic, source, inspect=False, reapproved_sha="c" * 40)
         for missing_or_stale in ("", staged):
             with self.assertRaises(ValueError):
                 build.verify_stage_run(run, source, inspect=False, reapproved_sha=missing_or_stale)
@@ -283,6 +287,23 @@ class DeliveryTests(unittest.TestCase):
             image.pop(field)
             if field == "fileName":
                 image[field] = "old.png"
+
+    def test_automatic_receipt_preview_only(self):
+        receipt = dict(operation="tag-release", candidate=self.details, submission="11")
+        details = dict(self.details, replace="")
+        self.draft = dict(self.live, id="11", status="Certification")
+        with patch.object(store, "event_inputs", return_value=dict(operation="preview", stage_run_id="5")) as inputs, \
+                patch.object(store.Path, "read_text", return_value=json.dumps(details)), \
+                patch.object(store.Path, "read_bytes", return_value=self.bundle), \
+                patch.object(store, "crypt", return_value=json.dumps(receipt)), \
+                patch.object(store, "store_api", return_value=self.api), \
+                patch.object(store, "save_receipt", self.receipts.append):
+            store.main()
+            self.assertEqual(self.receipts[-1]["inspected"], "11")
+            inputs.return_value = dict(operation="certify", stage_run_id="5")
+            with self.assertRaisesRegex(ValueError, "Wrong stage run"):
+                store.main()
+            self.assertFalse(self.writes)
 
     def test_release_drift(self):
         plan = self.artwork()
