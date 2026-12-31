@@ -6,4 +6,7 @@ alone can split them, with independent volume and mute controls in the flyout.
 
 The [developer guide](../../DEVELOPERS.md) documents separate GitHub source releases
 and Microsoft Store delivery. Review the [changelog](../../CHANGELOG.md) for prior behaviour.
-Record durable decisions with their alternatives, consequences and superseded decisions.
+
+Check `GLOSSARY.md` and relevant decisions in `docs/adr/` when present. Flag conflicting
+terms before changing device behaviour. Record durable decisions with their alternatives,
+consequences and superseded decisions.
