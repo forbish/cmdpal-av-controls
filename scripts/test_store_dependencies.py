@@ -2,7 +2,7 @@
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 import dependency_release as release
@@ -64,6 +64,11 @@ class DependencyTests(unittest.TestCase):
             files.clear()
             files.add("README.md")
             release.check_pr("base", "source")
+            for packaged in ("THIRD-PARTY-NOTICES.md", "LICENSE"):
+                files.add(packaged)
+                with self.assertRaisesRegex(ValueError, "start Unreleased"):
+                    release.check_pr("base", "source")
+                files.remove(packaged)
 
     def test_patch(self):
         self.current[release.MANIFEST] = '<Package><!-- Version="1.1.1.0" --><Identity Version="1.1.1.0" /></Package>'
@@ -292,6 +297,38 @@ class Qualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tested rollout"):
             self.evaluate(adoption=True)
         self.assertTrue(self.evaluate())
+
+    def test_intervening_docs_and_checks_on_later_release(self):
+        self.responses[f"commits/{SOURCE}/pulls"] = [self.pr]
+        files = {"docs/agents/domain.md", "README.md", "scripts/test_store_listing.py",
+                 "CmdPalAvControls/AvControlsChecks/Program.cs", release.TEST_LOCK, ".gitignore"}
+        mode = "100644"
+
+        def git(cmd, *args):
+            if cmd == "rev-list":
+                return SOURCE if "--reverse" in args else SOURCE + " " + BASE
+            if cmd == "rev-parse":
+                return TREE if args[0].endswith("^{tree}") else SOURCE
+            if cmd == "diff":
+                return "\n".join(f":100644 {mode} a b M\t{p}" if "--raw" in args else p for p in files)
+            self.fail(cmd)
+
+        checks = Mock()
+        with patch.object(release, "github", self.responses.__getitem__), patch.object(release, "git", git), \
+                patch.dict(release.store.GATE, require_checks=checks):
+            self.assertIsNone(release.plan(SOURCE))
+            self.assertEqual(release.rollout(BASE, HEAD), [dict(merge=SOURCE, head=HEAD, tree=TREE)])
+            checks.assert_called_once_with(release.REPO, SOURCE, release.store.GATE["release_checks"](), 15368)
+            for path in (release.LOG, release.SDK, release.LOCK, release.MANIFEST, "THIRD-PARTY-NOTICES.md",
+                         "assets/store-preview.png", ".github/contractor.json5", release.CONTRACTOR,
+                         "scripts/dependency_release.py", "unknown.txt"):
+                files.add(path)
+                with self.assertRaisesRegex(ValueError, "Unexpected adoption"):
+                    release.rollout(BASE, HEAD)
+                files.remove(path)
+            mode = "120000"
+            with self.assertRaisesRegex(ValueError, "file mode"):
+                release.rollout(BASE, HEAD)
 
     def test_intervening_contractor_pin_on_later_release(self):
         old = f"        uses: forbish/contractor@{PREVIOUS} # v1.0.26"
