@@ -92,7 +92,9 @@ Enable only after the previous release has shipped. Use two private Apps install
 
 The read-only [dependency verifier](.github/scripts/dependency-evidence.py) is managed by the [Contractor release contract](.github/contractor.json5). Set `DEPENDENCY_REPAIR_AUTHORS` to space-separated numeric GitHub IDs of trusted repair authors. With no IDs, only original Renovate PRs qualify. A replacement must use `pr-repair/<original-number>` and match the original dependency changes for every target. Repairs to linked AV sources must also pass the AV checks step. Unexpected changes since the last release require reconciliation.
 
-The first release after v1.1.1 accepts only the reviewed history through #57 and the signed, tested `fix/ci-pin-interval` squash. Before or after that adoption, and between subsequent releases, only verified Renovate updates to the existing Contractor action pin can intervene. Each needs a signed squash matching the tested head, a signed upstream revision matching the version, and all six main checks. Other intervening changes require reconciliation.
+Documentation, Store and AV test sources, `.gitignore` and Renovate configuration can land between releases without a version bump. Keep `CHANGELOG.md` for release intent. Changes to `LICENSE` and `THIRD-PARTY-NOTICES.md` need a release choice because the package includes both files.
+
+The planner checks each intervening main commit in order on preparation and again before tagging. Each must be a signed same-repository squash matching the tested tree with all six main checks. Contractor action updates also require Renovate provenance and a signed revision matching an immutable upstream release. The first interval after v1.1.1 includes the reviewed release tooling rollout and handbook migration. Unknown changes, including other workflow edits, still require reconciliation.
 
 The release branch suffix binds the signed source, original PR head, workflow evidence and dependency changes. The tag job repeats verification on the metadata parent and stops on drift.
 

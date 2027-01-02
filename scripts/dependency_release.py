@@ -19,7 +19,8 @@ LOG = "CHANGELOG.md"
 LOCK = "CmdPalAvControls/CmdPalAvControls/packages.lock.json"
 PROPS = "CmdPalAvControls/Directory.Packages.props"
 SDK = "global.json"
-DEPENDENCIES = {LOCK, PROPS, SDK, "CmdPalAvControls/AvControlsChecks/packages.lock.json"}
+TEST_LOCK = "CmdPalAvControls/AvControlsChecks/packages.lock.json"
+DEPENDENCIES = {LOCK, PROPS, SDK, TEST_LOCK}
 CHANGELOG = runpy.run_path(str(Path(__file__).resolve().parents[1] / ".github/scripts/release-changelog.py"))
 
 
@@ -55,7 +56,8 @@ def changes(previous, current):
 ROLLOUT_TAG = "bbd8f56e40f9ae91cc4bfe23de094a7031e70f9d"
 ROLLOUT_PARENT = "a6287c4d116f3fdaf15490dfa974b88f8ab98aae"
 ROLLOUT_FILES = {"DEVELOPERS.md", "scripts/dependency_release.py", "scripts/test_store_dependencies.py"}
-CONTROL_FILES = ROLLOUT_FILES | {
+CONTROL_FILES = {
+    "scripts/dependency_release.py", "scripts/test_store_dependencies.py",
     ".github/contractor.json5", ".github/scripts/release-choice.py",
     ".github/workflows/build.yml", ".github/workflows/dependency-release.yml",
 }
@@ -78,6 +80,14 @@ def check_pin(before, after):
             "Contractor release revision mismatch")
 
 
+def routine_file(path):
+    if path in {LOG, "THIRD-PARTY-NOTICES.md"}:
+        return False
+    return (path.endswith(".md") and ("/" not in path or path.startswith(("docs/", ".github/", "CmdPalAvControls/.github/")))
+            or path in {".gitignore", ".github/renovate.json5", TEST_LOCK}
+            or bool(re.fullmatch(r"scripts/test_store\w*\.py|CmdPalAvControls/AvControlsChecks/[\w/]+\.cs", path)))
+
+
 def rollout(previous, source):
     initial = previous == ROLLOUT_TAG
     parent = ROLLOUT_PARENT if initial else previous
@@ -91,20 +101,31 @@ def rollout(previous, source):
         pr, = [p for p in github(f"commits/{sha}/pulls") if p["merge_commit_sha"] == sha and p["merged_at"]]
         head = EVIDENCE["same_project"](pr, 1492858590, "main")
         commit = github(f"commits/{sha}")
+        tested = github(f"commits/{head}")["commit"]
         tree = git("rev-parse", sha + "^{tree}").strip()
         require(pr["base"]["sha"] == parent and commit["sha"] == sha
                 and commit["commit"]["verification"]["verified"] is True
-                and commit["commit"]["tree"]["sha"] == github(f"commits/{head}")["commit"]["tree"]["sha"] == tree,
+                and commit["commit"]["tree"]["sha"] == tested["tree"]["sha"] == tree,
                 "Expected the signed, tested rollout squash")
-        if files == {CONTRACTOR}:
+        if initial and files == ROLLOUT_FILES and pr["head"]["ref"] == "fix/ci-pin-interval":
+            initial = False
+        elif files == {CONTRACTOR}:
             require(pr["user"]["id"] == EVIDENCE["RENOVATE"], "Expected Renovate CI update")
             require(all(git("ls-tree", ref, "--", CONTRACTOR).startswith("100644 blob ")
                         for ref in (parent, sha)), "Unexpected Contractor workflow mode")
             check_pin(reader(parent)(CONTRACTOR), reader(sha)(CONTRACTOR))
+        elif sha == "104391e7b5e71fc7b72500b43589f936fd543185":
+            # Signed #63 moved provenance to handbook without changing any managed file.
+            require(files == {".github/contractor.json5"}, "Unexpected Contractor mapping")
+        elif previous == ROLLOUT_TAG and files == ROLLOUT_FILES and pr["head"]["ref"] == "fix/nonshipping-history":
+            require(pr["user"]["id"] == 45840949 and tested["verification"]["verified"] is True
+                    and git("rev-parse", parent + ":scripts/dependency_release.py").strip()
+                    == "0f7d3f9841a2a64158d3c9b05938791e41d69409", "Unexpected release adapter baseline")
         else:
-            require(initial and files == ROLLOUT_FILES and pr["head"]["ref"] == "fix/ci-pin-interval",
-                    "Unexpected adoption files")
-            initial = False
+            require(files and all(map(routine_file, files)), "Unexpected adoption files at " + sha)
+            rows = git("diff", "--raw", "--no-renames", parent, sha).splitlines()
+            require(len(rows) == len(files) and all(re.match(r":(100644|000000) (100644|000000) ", row)
+                                                    for row in rows), "Unexpected non-shipping file mode")
         store.GATE["require_checks"](REPO, sha, store.GATE["release_checks"](), 15368)
         evidence.append(dict(merge=sha, head=head, tree=tree))
         parent = sha
@@ -203,7 +224,7 @@ def changed(base, source):
 def product_files(files, read):
     art = json.loads(read("store/listing.json"))["artwork"]
     images = {art["windowsAndXbox"], art["posterArt"], art["boxArt"], *art["screenshots"], "assets/store-tile-300.png"}
-    images.update({"store/listing.json", "CmdPalAvControls/Directory.Build.props"})
+    images.update({"store/listing.json", "CmdPalAvControls/Directory.Build.props", "LICENSE", "THIRD-PARTY-NOTICES.md"})
     return {p for p in files - DEPENDENCIES if p in images or p.startswith("CmdPalAvControls/CmdPalAvControls/")}
 
 
@@ -234,7 +255,7 @@ def product_evidence(previous, source):
     parent = git("rev-parse", source + "^").strip()
     baseline = rollout(previous, source)
     require(git("merge-base", previous, source).strip() == previous, "Release outside source history")
-    pending = changed(previous, parent)
+    pending = changed(previous, parent) - {TEST_LOCK}
     require(not (pending & (DEPENDENCIES | {LOG}) or product_files(pending, reader(parent))),
             "Reconcile earlier product changes")
     files = changed(parent, source)
@@ -253,6 +274,8 @@ def product_evidence(previous, source):
 
 def plan(sha, verify=False):
     files = changed(sha + "^", sha)
+    if not verify and files and all(map(routine_file, files)):
+        return
     if not files & (DEPENDENCIES | {MANIFEST, LOG}):
         require(not verify and not product_files(files, reader(sha)), "Missing release choice")
         return
